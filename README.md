@@ -1,42 +1,41 @@
-# 岳麓信标 // CALL OF YUELU (3D FPS & 2D Pixel Arcade)
+# 岳麓信标 // CALL OF YUELU
 
-收录《岳麓信标》**3D 第一人称战术射击版**与 **2D 像素风横版闯关版**双版本，内置四个完整战役关卡（岳麓山道、夜班检修厂、山脊控制站、湘江双层浮桥）、全中文剧情语音简报与动态交战混音。
+本仓库由 **3D 项目组** 与 **2D 项目组** 联合建设并分区独立维护。两组围绕同一战役世界观（岳麓山道、夜班检修厂、山脊控制站、湘江双层浮桥与停火广播塔），在各自独立的工程目录与独立线上站点中分别呈现 **3D 第一人称战术射击版** 与 **2D 像素风横版闯关版**。
 
-- **3D 第一人称版在线直玩**：https://wangjin114.github.io/yuelu-beacon-fps/
-- **2D 像素横版在线直玩**：https://wangjin114.github.io/yuelu-beacon-fps/2d/
-- **双版本离线包下载（Releases）**：https://github.com/wangjin114/yuelu-beacon-fps/releases/latest
-- **目录结构**：根目录 `src/` 为 3D 第一人称版源码，`2d/` 为 2D 像素风横版闯关版源码、资源与扩展模组。
+## 双项目组独立区域索引
 
-## 核心特性
+| 项目组分区 | 独立工程目录 | 独立线上直玩网站（打开直进游戏） | 独立离线发行包 | 负责项目组 |
+| :--- | :--- | :--- | :--- | :--- |
+| **3D 项目组专区** | [`./3d/`](./3d/) · [独立说明文档](./3d/README.md) | https://wangjin114.github.io/yuelu-beacon-fps/ | `岳麓信标-3D第一人称离线单文件版.html` | [@wangjin114](https://github.com/wangjin114)、[@yxjj-create](https://github.com/yxjj-create) |
+| **2D 项目组专区** | [`./2d/`](./2d/) · [独立说明文档](./2d/README.md) | https://wangjin114.github.io/yuelu-beacon-2d/ | `岳麓信标-2D像素横版离线包.zip` | [@Duskfly](https://github.com/Duskfly) |
 
-- **四关立体战役与校园地标**：中南鸟巢、湖大大礼堂、检修总厂高架廊桥与垂直升降梯、爱晚亭与山脊微波塔、湘江钢拱浮桥与停火广播塔。
-- **扎实枪械与战术匕首手感**：二阶胡克弹簧后坐力、临界阻尼全息开镜、PEQ-15 实时绿光激光指示、世界坐标弹跳命中叉与倾斜伤害跳字；配备 `[1]` QBZ-191 制式步枪、`[2]` 龙牙战术近战匕首（左键 108° 八字连斩 + 右键蓄力直刺拧刃）、`[3]` 霰弹/穿透脉冲特殊武器与 `[4]` 单兵高爆火箭筒。
-- **全场景桥梁与护栏物理碰撞**：主桥面、二层廊桥、高架引桥斜坡、跨江移动摆渡平台及全部侧护栏均具备完整防坠碰撞箱与敌我弹道阻挡。
-- **单文件离线即点即玩**：所有 Three.js 渲染引擎、芯片配乐、语音与过场影像均内联打包为单个 `.html` 文件，零外部 CDN 请求。
+- **双项目组发行包下载页（Releases）**：https://github.com/wangjin114/yuelu-beacon-fps/releases/latest
 
-## 键鼠操作
+---
 
-| 按键 | 功能 |
-| :--- | :--- |
-| `W A S D` / `Shift` | 移动 / 战术冲刺 |
-| `Space` | 跳跃跨沟与规避首领贴地冲击波 |
-| `C` / `Ctrl` | 切换下蹲 / 冲刺滑铲 |
-| `鼠标左键` | 射击 / 战术匕首快速连斩 |
-| `鼠标右键` | 全息红点开镜 / 战术匕首蓄力直刺 |
-| `1 2 3 4` / `Q` / `滚轮` | 切换主步枪、战术匕首、特殊武器与火箭筒 |
-| `R` / `T` | 弹匣换弹 / 武器检视 |
-| `V` 或 `E` / `F` | 快捷战术刀 / 展开中南校徽防暴盾 |
+## 3D 项目组独立区域（[`./3d/`](./3d/)）
 
-## 本地开发与测试
+- **项目组成员**：[@wangjin114](https://github.com/wangjin114)、[@yxjj-create](https://github.com/yxjj-create)
+- **3D 专属直玩网站**：https://wangjin114.github.io/yuelu-beacon-fps/
+- **版本简介**：基于 Three.js + TypeScript 构建的第一人称现代战术射击游戏，包含三维校园与湘江桥梁地标、二阶弹簧枪械后坐力与全息开镜、龙牙战术匕首八字连斩与重刺、全场景桥梁护栏物理挡弹碰撞、17 项全键盘自定义改键面板，以及零外部依赖的单文件 `.html` 离线打包器。
+- **详细文档与构建指南**：请查看 [`3d/README.md`](./3d/README.md)
 
-```bash
-npm install
-npm run typecheck
-npm test
-node scripts/build-standalone.mjs
+---
+
+## 2D 项目组独立区域（[`./2d/`](./2d/)）
+
+- **项目组成员**：[@Duskfly](https://github.com/Duskfly)
+- **2D 专属直玩网站**：https://wangjin114.github.io/yuelu-beacon-2d/
+- **版本简介**：原创像素风横版街机射击闯关游戏，内置四章完整中文语音与动态过场影像、键鼠与移动端虚拟双摇杆自适应操控、独立按键映射编辑器、双人联机协作大厅，以及多款首领战与战术规则扩展模组（Mods）。
+- **详细文档与运行指南**：请查看 [`2d/README.md`](./2d/README.md)
+
+---
+
+## 仓库目录结构
+
+```text
+.
+├── 3d/        # 3D 项目组独立工程区（TypeScript + Three.js 源码、测试与单文件打包器）
+├── 2d/        # 2D 项目组独立工程区（2D 像素横版引擎、音视频资源、联机模块与扩展模组）
+└── README.md  # 双项目组分区总览索引
 ```
-
-## 贡献者
-
-- [@wangjin114](https://github.com/wangjin114)
-- [@yxjj-create](https://github.com/yxjj-create)
