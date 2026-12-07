@@ -1,0 +1,27 @@
+{
+  "name": "yuelu-beacon-fps",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "岳麓信标（解放湖大·第一人称使命召唤风）3D FPS",
+  "scripts": {
+    "extract": "node scripts/extract-assets.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:extract": "node --test tests/extract-assets.test.mjs",
+    "test:physics": "node --test tests/physics.test.ts",
+    "test:combat": "node --test tests/combat-scoring.test.ts",
+    "test:enemies": "node --test tests/enemies-bosses.test.ts",
+    "test:bundle": "node --test tests/standalone-bundle.test.mjs",
+    "test": "node --test tests/extract-assets.test.mjs tests/physics.test.ts tests/combat-scoring.test.ts tests/enemies-bosses.test.ts tests/standalone-bundle.test.mjs",
+    "build": "node scripts/extract-assets.mjs && node scripts/build-standalone.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.170.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2"
+  }
+}
