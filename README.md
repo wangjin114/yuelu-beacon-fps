@@ -7,7 +7,7 @@
 | 项目组分区 | 独立工程目录 | 独立线上直玩网站（打开直进游戏） | 独立离线发行包 | 负责项目组 |
 | :--- | :--- | :--- | :--- | :--- |
 | **3D 项目组专区** | [`./3d/`](./3d/) · [独立说明文档](./3d/README.md) | https://wangjin114.github.io/yuelu-beacon-fps/ | `岳麓信标-3D第一人称离线单文件版.html` | [@wangjin114](https://github.com/wangjin114)、[@yxjj-create](https://github.com/yxjj-create) |
-| **2D 项目组专区** | [`./2d/`](./2d/) · [独立说明文档](./2d/README.md) | https://wangjin114.github.io/yuelu-beacon-2d/ | `岳麓信标-2D像素横版离线包.zip` | [@Duskfly](https://github.com/Duskfly) |
+| **2D 项目组专区** | [`./2d/`](./2d/) · [独立说明文档](./2d/README.md) | https://wangjin114.github.io/yuelu-beacon-2d/ | `岳麓信标-2D像素横版离线包.zip` | [@Duskfly](https://github.com/Duskfly)、[@lhr754](https://github.com/lhr754) |
 
 - **双项目组发行包下载页（Releases）**：https://github.com/wangjin114/yuelu-beacon-fps/releases/latest
 
@@ -24,7 +24,7 @@
 
 ## 2D 项目组独立区域（[`./2d/`](./2d/)）
 
-- **项目组成员**：[@Duskfly](https://github.com/Duskfly)
+- **项目组成员**：[@Duskfly](https://github.com/Duskfly)、[@lhr754](https://github.com/lhr754)
 - **2D 专属直玩网站**：https://wangjin114.github.io/yuelu-beacon-2d/
 - **版本简介**：原创像素风横版街机射击闯关游戏，内置四章完整中文语音与动态过场影像、键鼠与移动端虚拟双摇杆自适应操控、独立按键映射编辑器、双人联机协作大厅，以及多款首领战与战术规则扩展模组（Mods）。
 - **详细文档与运行指南**：请查看 [`2d/README.md`](./2d/README.md)
