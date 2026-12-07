@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="岳麓信标，一款原创像素风横版闯关游戏。">
+  <title>岳麓信标</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, "Microsoft YaHei", sans-serif;
+      background: #101619;
+      color: #f5ecda;
+      font-synthesis: none;
+      --amber: #f5bf73;
+      --aqua: #8de8ce;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    body {
+      min-width: 300px;
+      margin: 0;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at 44% 10%, #283335, #101619 69%);
+    }
+
+    .arcade {
+      width: min(1200px, 96vw, calc((100svh - 142px) * 16 / 9));
+      min-width: min(640px, 96vw);
+    }
+
+    .masthead,
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .75rem;
+      flex-wrap: wrap;
+    }
+
+    .masthead {
+      padding: .65rem 0 .8rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: .75rem;
+      font-weight: 800;
+      letter-spacing: .15em;
+    }
+
+    .signal {
+      width: .65rem;
+      height: .65rem;
+      background: var(--aqua);
+      box-shadow: 0 0 16px #8de8ce88;
+      transform: rotate(45deg);
+    }
+
+    .actions {
+      display: flex;
+      gap: .45rem;
+      flex-wrap: wrap;
+    }
+
+    .campuses {
+      display: flex;
+      align-items: center;
+      gap: .8rem;
+      font-weight: 750;
+      font-size: .9rem;
+    }
+
+    .campuses>span {
+      display: flex;
+      align-items: center;
+      gap: .35rem;
+      white-space: nowrap;
+    }
+
+    .campuses>span:first-child {
+      color: #bae8f8;
+    }
+
+    .campuses>span:last-child {
+      color: #ffc7a3;
+    }
+
+    .campuses img,
+    .hnu-emblem {
+      width: 1.5rem;
+      height: 1.5rem;
+      object-fit: contain;
+      border-radius: 50%;
+      background-color: #faead0;
+    }
+
+    .hnu-emblem {
+      background: #fff url("assets/images/school-emblem.jpg") no-repeat center / 130% auto;
+    }
+
+    button {
+      cursor: pointer;
+      font: inherit;
+      font-size: .875rem;
+      font-weight: 650;
+      background: #191f22;
+      color: #f4ead8;
+      border: 1px solid #727169;
+      padding: .45rem .7rem;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--aqua);
+      color: var(--aqua);
+    }
+
+    button:disabled {
+      opacity: .45;
+      cursor: default;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--aqua);
+      outline-offset: 3px;
+    }
+
+    .screen {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border: 1px solid #746f58;
+      background: #141e28;
+      box-shadow: 0 12px 56px #0009;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+      touch-action: none;
+    }
+
+    .playing canvas {
+      cursor: none;
+    }
+
+    .overlay,
+    .intro {
+      position: absolute;
+      inset: 0;
+      display: grid;
+    }
+
+    .overlay {
+      place-items: center;
+      text-align: center;
+      background: #081118a6;
+    }
+
+    .title-screen {
+      place-items: center start;
+      overflow-y: auto;
+      text-align: left;
+      background: linear-gradient(90deg, #08121bef 0%, #101c28eb 29%, #101c279e 52%, transparent 80%);
+    }
+
+    .title-screen .panel {
+      width: min(64%, 40rem);
+      padding: clamp(.9rem, 3vw, 2.25rem) clamp(.95rem, 5.4vw, 4.5rem);
+    }
+
+    .title-screen .overline {
+      display: inline-block;
+      padding-left: .58rem;
+      border-left: 3px solid #8de8ce;
+      color: #b7eee0;
+      letter-spacing: .12em;
+    }
+
+    .title-screen h1 {
+      margin: .62rem 0 .78rem;
+      font-size: clamp(2.25rem, 7.2vw, 5.75rem);
+      font-weight: 900;
+      letter-spacing: .11em;
+      color: #fff0d5;
+      text-shadow: 3px 4px #86543a;
+    }
+
+    .title-screen #description {
+      max-width: 23em;
+      margin-bottom: 1.25rem;
+      font-size: clamp(.81rem, 1.7vw, 1.05rem);
+    }
+
+    .title-screen #primary {
+      display: inline-block;
+      min-height: 46px;
+      padding-inline: 1.12rem;
+      font-size: clamp(.86rem, 1.55vw, 1.0rem);
+    }
+
+    .title-screen #primary::after {
+      content: "→";
+      display: inline-block;
+      margin-left: .9em;
+    }
+
+    .title-screen #title-run-info {
+      margin: .8rem 0 .48rem;
+      color: #d1e3de;
+      font-size: clamp(.72rem, 1.4vw, .9rem);
+    }
+
+    .start-options {
+      width: min(100%, 21rem);
+      color: #afefe0;
+      font-size: clamp(.75rem, 1.35vw, .89rem);
+    }
+
+    .start-options summary {
+      cursor: pointer;
+      width: max-content;
+      padding: .2em 0;
+      font-weight: 650;
+    }
+
+    .start-options .start-keys {
+      margin-top: .28rem;
+      padding: .48rem .62rem;
+      border: 1px solid #6ca89e88;
+      background: #0c1b24f2;
+      color: #f4ebda;
+      line-height: 1.65;
+    }
+
+    .start-options .start-keys span {
+      display: block;
+    }
+
+    .start-options .start-keys .touch-help {
+      display: none;
+    }
+
+    .title-screen:has(.start-options[open]) {
+      place-items: start;
+    }
+
+    @media (any-pointer: coarse),
+    (max-width: 650px),
+    (orientation: landscape) and (max-height: 510px) and (max-width: 1050px) {
+      .start-options .start-keys .keyboard {
+        display: none;
+      }
+
+      .start-options .start-keys .touch-help {
+        display: block;
+      }
+    }
+
+    @media (max-width: 650px) {
+      .title-screen {
+        background: linear-gradient(90deg, #08121bf2 8%, #101c28d7 46%, #101c2764 80%, transparent);
+      }
+
+      .title-screen .panel {
+        width: min(79%, 26rem);
+        padding: .65rem clamp(.75rem, 4.6vw, 1.55rem);
+      }
+
+      .title-screen h1 {
+        margin: .38rem 0 .52rem;
+        font-size: clamp(1.92rem, 8.4vw, 3.2rem);
+      }
+
+      .title-screen #description {
+        margin-bottom: .7rem;
+      }
+
+      .title-screen #primary {
+        min-height: 40px;
+        padding-inline: .82rem;
+      }
+
+      .title-screen #title-run-info {
+        margin: .5rem 0 .18rem;
+      }
+    }
+
+    .panel {
+      width: min(100%, 42rem);
+      padding: 1.6rem clamp(1rem, 6vw, 4.5rem);
+    }
+
+    .overline {
+      color: var(--aqua);
+      font: 750 clamp(.66rem, 1.2vw, .86rem) ui-monospace, monospace;
+      letter-spacing: .2em;
+    }
+
+    h1 {
+      font-size: clamp(1.85rem, 7vw, 5.6rem);
+      line-height: 1;
+      margin: .55rem 0 .8rem;
+      letter-spacing: .06em;
+      color: #ffe6b9;
+      text-shadow: 3px 4px #744435;
+    }
+
+    p {
+      margin: 0 0 1.35rem;
+      line-height: 1.55;
+      color: #f4e4cc;
+    }
+
+    .primary {
+      padding: .72rem 1.3rem;
+      background: var(--amber);
+      color: #231a16;
+      border-color: #ffe0a8;
+      box-shadow: 3px 3px #9a5840;
+    }
+
+    .primary:hover:not(:disabled) {
+      background: var(--aqua);
+      color: #142323;
+    }
+
+    .secondary {
+      margin-left: .65rem;
+    }
+
+    #contrast[aria-pressed="true"] {
+      background: #f1ddb1;
+      color: #172127;
+    }
+
+    .screen.high-contrast .hud {
+      background: linear-gradient(#09121bed 15%, #09121b6e 68%, transparent);
+    }
+
+    .intro {
+      --shot-accent: #ffbd82;
+      grid-template-rows: 1fr auto;
+      padding: clamp(.7rem, 2.2vw, 1.45rem) clamp(.72rem, 3.1vw, 2.05rem);
+      background: linear-gradient(#05080dea, #0b162261 22%, transparent 42%, transparent 63%, #070e16d9);
+      pointer-events: none;
+    }
+
+    .story-film {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #080b11;
+    }
+
+    .intro header {
+      align-self: start;
+      justify-self: start;
+      text-shadow: 0 2px 6px #020508;
+    }
+
+    .intro-kicker {
+      border-left: 2px solid var(--shot-accent);
+      padding-left: .45rem;
+      color: var(--shot-accent);
+      font: 750 clamp(.65rem, 1.5vw, .88rem) ui-monospace, monospace;
+      letter-spacing: .06em;
+    }
+
+    .film-location {
+      color: #f6ecdb;
+      font-size: clamp(.7rem, 1.55vw, .93rem);
+      margin-top: .3rem;
+    }
+
+    .story-footer {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      gap: clamp(.35rem, 2vw, 1rem);
+    }
+
+    .story-dialogue {
+      justify-self: start;
+      max-width: 48ch;
+      padding: .36rem .66rem .42rem;
+      border-left: 2px solid var(--shot-accent);
+      background: #0a131bea;
+      color: #fff4db;
+    }
+
+    #story-speaker {
+      display: block;
+      color: var(--shot-accent);
+      font-size: clamp(.63rem, 1.25vw, .84rem);
+    }
+
+    #opening-caption {
+      margin: .12rem 0 0;
+      color: inherit;
+      white-space: pre-line;
+      font-size: clamp(.77rem, 1.85vw, 1.23rem);
+      line-height: 1.44;
+      font-weight: 650;
+      overflow-wrap: anywhere;
+    }
+
+    #skip {
+      grid-column: 2;
+      justify-self: end;
+      pointer-events: auto;
+      white-space: nowrap;
+      background: #0f1a21e8;
+    }
+
+    @media (max-width: 650px) {
+      .story-dialogue {
+        padding: .25rem .43rem .28rem;
+      }
+
+      #skip {
+        padding: .35rem .45rem;
+        min-height: 36px;
+        font-size: .71rem;
+      }
+
+      #skip kbd {
+        display: none;
+      }
+    }
+
+    .screen[data-stage="2"] {
+      border-color: #a66548;
+      box-shadow: 0 8px 37px #5e2f243d;
+    }
+
+    .screen[data-stage="3"] {
+      border-color: #64869c;
+      box-shadow: 0 8px 37px #38597447;
+    }
+
+    .screen[data-stage="4"] {
+      border-color: #82a3a7;
+      box-shadow: 0 8px 44px #3b777749;
+    }
+
+    .intro.epilogue h2 {
+      color: #ffe6ab;
+      letter-spacing: .1em;
+    }
+
+    .intro h2 {
+      color: #fff1da;
+      margin: .15rem 0 .1rem;
+      line-height: 1.2;
+      font-size: clamp(1.04rem, 4.2vw, 2.5rem);
+      text-shadow: 1px 2px 6px #070b12;
+    }
+
+    .hud {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      display: grid;
+      grid-template-columns: 1fr 1.15fr 1fr;
+      padding: .85rem 1rem 1.5rem;
+      align-items: start;
+      gap: .4rem;
+      pointer-events: none;
+      background: linear-gradient(#0d1a22ee, transparent);
+    }
+
+    .player-hud {
+      display: flex;
+      align-items: center;
+      gap: .55rem;
+    }
+
+    .player-hud img {
+      background: #f8e5c2;
+      border: 2px solid #e2b679;
+      border-radius: 50%;
+      object-fit: contain;
+      padding: 1px;
+    }
+
+    .hud-label {
+      color: #f7dfb9;
+      font-size: .775rem;
+      display: block;
+    }
+
+    .shields {
+      display: flex;
+      gap: .25rem;
+      margin-top: .25rem;
+    }
+
+    .shields i {
+      display: inline-block;
+      width: 1rem;
+      height: .45rem;
+      border: 1px solid #a8f4df;
+      background: var(--aqua);
+    }
+
+    .shields .empty {
+      background: #182e33;
+      border-color: #72958f;
+    }
+
+    .route {
+      justify-self: center;
+      text-align: center;
+      width: 100%;
+    }
+
+    .route b {
+      display: block;
+      font-size: .9rem;
+      color: #ffe8c3;
+    }
+
+    #level-count {
+      display: block;
+      color: #a6e4d4;
+      font-size: .72rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .revive-status {
+      margin-top: .25rem;
+      color: #f7dfb9;
+      font-size: .75rem;
+      white-space: nowrap;
+    }
+
+    .revive-status #revives {
+      display: inline;
+      color: var(--aqua);
+      font-variant-numeric: tabular-nums;
+      font-size: inherit;
+    }
+
+    progress {
+      display: block;
+      appearance: none;
+      width: 100%;
+      height: .35rem;
+      margin-top: .35rem;
+      border: 0;
+      background: #222923;
+      color: var(--amber);
+      accent-color: var(--amber);
+    }
+
+    progress::-webkit-progress-bar {
+      background: #222923;
+    }
+
+    progress::-webkit-progress-value {
+      background: var(--amber);
+    }
+
+    progress::-moz-progress-bar {
+      background: var(--amber);
+    }
+
+    .counter {
+      text-align: right;
+    }
+
+    .stats {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      column-gap: clamp(.4rem, 2vw, 1.1rem);
+      row-gap: .1rem;
+    }
+
+    #rocket-state {
+      flex-basis: 100%;
+      text-align: right;
+      font-size: .72rem;
+      font-weight: 750;
+      line-height: 1.2;
+      color: #ffd08c;
+      overflow-wrap: anywhere;
+    }
+
+    .counter b {
+      font: 700 1.35rem ui-monospace, monospace;
+      color: var(--amber);
+    }
+
+    .counter .empty-ammo {
+      color: #ff8c73;
+    }
+
+    .hud-score {
+      margin-top: .3rem;
+      color: #f7dfb9;
+      font-size: .775rem;
+      white-space: nowrap;
+    }
+
+    .hud-score b {
+      color: var(--amber);
+      font: 700 clamp(.95rem, 1.9vw, 1.15rem) ui-monospace, monospace;
+    }
+
+    .panel .score-summary {
+      color: var(--amber);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-bottom: .35rem;
+    }
+
+    .banner {
+      position: absolute;
+      top: max(19%, 4.9rem);
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 88%;
+      background: #112229e8;
+      border: 1px solid #9bd6c4;
+      padding: .4rem .8rem;
+      text-align: center;
+      color: #ddf7e7;
+      font-size: .88rem;
+      pointer-events: none;
+    }
+
+    .controls {
+      padding: .7rem 0;
+      justify-content: flex-start;
+      gap: .5rem 1.1rem;
+      color: #ddd5c6;
+      font-size: .875rem;
+    }
+
+    kbd {
+      font: .8rem ui-monospace, monospace;
+      padding: .09rem .32rem;
+      border: 1px solid #777669;
+      border-bottom-width: 2px;
+      color: #f5e1bb;
+      background: #1a2427;
+    }
+
+    .run-review {
+      margin: .5rem auto 0;
+      width: fit-content;
+      max-width: 100%;
+      text-align: start;
+      color: #e9e6d5;
+      font-size: clamp(.72rem, 1.35vw, .87rem);
+    }
+
+    .run-review summary {
+      cursor: pointer;
+      color: var(--aqua);
+      text-align: center;
+    }
+
+    .run-review ul {
+      margin: .3rem 0 0;
+      padding: .25rem .7rem .3rem 1.6rem;
+      background: #111b24;
+    }
+
+    .run-review li+li {
+      margin-top: .25rem;
+    }
+
+    .screen:has(.run-review[open]) .overlay {
+      overflow-y: auto;
+      place-items: start center;
+    }
+
+    .sound-status {
+      margin-left: auto;
+      color: #c4d7cd;
+      overflow-wrap: anywhere;
+    }
+
+    .touch-controls,
+    .touch-help {
+      display: none;
+    }
+
+    .touch-controls {
+      align-items: center;
+      justify-content: space-between;
+      gap: .8rem;
+      padding: .55rem .15rem 0;
+      user-select: none;
+    }
+
+    .touch-controls:not(.active) {
+      visibility: hidden;
+    }
+
+    .touch-attack {
+      display: flex;
+      align-items: center;
+      gap: .45rem;
+    }
+
+    .touch-controls button {
+      min-width: 3rem;
+      min-height: 3rem;
+      border: 1px solid #777669;
+      border-radius: .65rem;
+      color: #f7e3bf;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .touch-controls .touch-stick {
+      position: relative;
+      width: clamp(5.15rem, 23vw, 6.4rem);
+      height: 3.95rem;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #354946 13px, #1b2728 14px 24px, #4f6760 25px, #24302f 26px);
+    }
+
+    .touch-stick.held {
+      border-color: var(--aqua);
+    }
+
+    .touch-stick span {
+      position: absolute;
+      top: calc(50% - 8px);
+      left: calc(50% - 8px);
+      width: 16px;
+      height: 16px;
+      border: 1px solid #d6edc5;
+      background: #7aa59b;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    .touch-stick.held span {
+      background: var(--aqua);
+    }
+
+    #move-stick span {
+      transform: translate(var(--move-x, 0px), var(--move-y, 0px));
+    }
+
+    #aim-touch span {
+      transform: translate(var(--aim-x, 0px), var(--aim-y, 0px));
+    }
+
+    .touch-stick b {
+      position: absolute;
+      bottom: .13rem;
+      left: 0;
+      right: 0;
+      font-size: .67rem;
+      color: #fff0c9;
+      pointer-events: none;
+    }
+
+    #rocket-touch {
+      padding-inline: .5rem;
+      white-space: nowrap;
+      border-color: #b88956;
+      color: #ffd08c;
+    }
+
+    #rocket-touch[aria-pressed="true"],
+    #rocket-touch.held {
+      background: var(--amber);
+      color: #251915;
+    }
+
+    #guard-touch {
+      border-color: #75b9c7;
+      color: #c8f7ea;
+      padding-inline: .4rem;
+      white-space: nowrap;
+    }
+
+    #guard-touch.active {
+      opacity: 1;
+      background: #78d5d0;
+      color: #102634;
+    }
+
+    @media (max-width: 380px) {
+      .touch-controls {
+        gap: .35rem;
+      }
+
+      .touch-attack {
+        gap: .28rem;
+      }
+
+      #rocket-touch {
+        padding-inline: .3rem;
+      }
+    }
+
+    @media (any-pointer: coarse),
+    (max-width: 650px),
+    (orientation: landscape) and (max-height: 510px) and (max-width: 1050px) {
+      body {
+        min-height: 100svh;
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+      }
+
+      .touch-controls {
+        display: flex;
+      }
+
+      .touch-help {
+        display: inline;
+      }
+
+      .keyboard {
+        display: none;
+      }
+    }
+
+    @media (any-pointer: coarse) and (orientation: landscape),
+    (orientation: landscape) and (max-height: 510px) and (max-width: 1050px) {
+      .arcade {
+        width: min(95vw, calc((100svh - 78px) * 16 / 9));
+        min-width: min(440px, 95vw);
+      }
+
+      .masthead {
+        gap: .35rem;
+        padding: .15rem 0 .35rem;
+      }
+
+      .masthead button {
+        padding: .22rem .35rem;
+        font-size: .75rem;
+      }
+
+      .touch-controls {
+        position: relative;
+        margin-top: -4.6rem;
+        padding: .4rem .52rem;
+        pointer-events: none;
+      }
+
+      .touch-controls button {
+        pointer-events: auto;
+        background-color: #16252ad9;
+      }
+
+      .controls {
+        padding: .5rem 0 .2rem;
+      }
+    }
+
+    @media (max-width: 650px) {
+      .arcade {
+        width: 98vw;
+      }
+
+      .panel {
+        padding-block: .45rem;
+      }
+
+      .panel p {
+        font-size: .8rem;
+        margin-bottom: .55rem;
+      }
+
+      .panel h1 {
+        margin-block: .35rem;
+      }
+
+      .panel button {
+        padding: .38rem .55rem;
+      }
+
+      .masthead {
+        gap: .4rem .75rem;
+      }
+
+      .campuses {
+        margin-left: auto;
+        font-size: .8rem;
+        gap: .4rem;
+      }
+
+      .campuses img,
+      .hnu-emblem {
+        width: 1.1rem;
+        height: 1.1rem;
+      }
+
+      .actions {
+        margin-left: auto;
+      }
+
+      .player-hud img {
+        width: 26px;
+        height: 26px;
+      }
+
+      .hud {
+        padding: .45rem .5rem;
+      }
+
+      .shields i {
+        width: .65rem;
+      }
+
+      .counter b {
+        font-size: 1rem;
+      }
+
+      .route b {
+        font-size: .78rem;
+      }
+
+      #level-count,
+      #rocket-state {
+        font-size: .66rem;
+      }
+
+      .banner {
+        top: max(25%, 4.5rem);
+      }
+
+      .sound-status {
+        margin-left: 0;
+      }
+    }
+
+    .mod-list {
+      max-height: min(70svh, 30rem);
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: var(--aqua) #101619;
+      padding-right: .25rem;
+    }
+
+    .mod-list::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .mod-list::-webkit-scrollbar-track {
+      background: #101619;
+    }
+
+    .mod-list::-webkit-scrollbar-thumb {
+      background: #4b6f68;
+      border-radius: 3px;
+    }
+
+    .mod-list::-webkit-scrollbar-thumb:hover {
+      background: var(--aqua);
+    }
+  </style>
+  <style id="mono-theme">
+    html,
+    body {
+      background: #000;
+    }
+
+    .screen {
+      background: #000;
+    }
+
+    .overlay {
+      background: #000000b8;
+    }
+  </style>
+</head>
+
+<body>
+  <audio id="soundtrack" preload="none" loop></audio>
+  <audio id="story-voice" preload="none"></audio>
+  <main class="arcade">
+    <header class="masthead">
+      <div class="brand"><span class="signal" aria-hidden="true"></span><span>岳麓信标</span></div>
+      <div class="campuses" aria-label="中南大学与湖南大学">
+        <span><img src="assets/images/csu-wordmark.png" alt="">中南大学</span><span><i class="hnu-emblem"
+            aria-hidden="true"></i>湖南大学</span>
+      </div>
+      <div class="actions">
+        <button id="music" type="button" title="选择本地音频替换游戏配乐">自选配乐</button>
+        <button id="contrast" type="button" aria-pressed="false">高对比</button>
+        <input id="audio-file" type="file" accept="audio/*,.mp3,.ogg,.wav,.m4a" hidden>
+        <button id="mute" type="button" aria-pressed="false">静音</button>
+        <button id="pause" type="button" disabled>暂停</button>
+      </div>
+    </header>
+    <section class="screen" aria-label="游戏画面">
+      <canvas id="game" width="960" height="540" aria-label="岳麓信标横版游戏"></canvas>
+      <div class="hud" id="hud" hidden>
+        <div>
+          <div class="player-hud">
+            <img src="assets/images/csu-wordmark.png" alt="中南大学校徽" width="42" height="42">
+            <div><span class="hud-label">护盾</span>
+              <div id="shields" class="shields" role="img" aria-label="4 格护盾"><i></i><i></i><i></i><i></i></div>
+            </div>
+          </div>
+          <div class="hud-score">得分 <b id="score">0</b></div>
+        </div>
+        <div class="route"><span id="level-count">第 1 / 4 关</span><b id="stage">山脚步道</b><progress id="progress"
+            max="100" value="0" aria-label="关卡进度"></progress>
+          <div class="revive-status">剩余 <b id="lives">5</b> 命</div>
+        </div>
+        <div class="stats">
+          <div class="counter"><span class="hud-label">弹药</span><b id="ammo">62</b></div>
+          <div class="counter"><span class="hud-label">击退</span><b id="kills">00</b></div>
+          <span id="rocket-state" role="status" hidden></span>
+        </div>
+      </div>
+      <div class="banner" id="banner" hidden></div>
+      <div class="overlay title-screen" id="overlay">
+        <div class="panel">
+          <span class="overline" id="tag">四关连续挑战</span>
+          <h1 id="heading">岳麓信标</h1>
+          <p class="score-summary" id="score-summary" hidden></p>
+          <p class="score-summary" id="clear-awards" hidden></p>
+          <p class="score-summary" id="revive-summary" hidden></p>
+          <p id="description">电台一直在重复同一句话。你是前锋队员，从岳麓山道追到湘江，把停火广播送过江。</p>
+          <button id="primary" class="primary" type="button">开始任务</button>
+          <button id="secondary" class="secondary" type="button" hidden>返回标题</button>
+          <button id="restart" class="secondary" type="button" hidden>重试检查点（消耗 1 命）</button>
+          <p id="title-run-info">全程 5 命 · 检查点复活</p>
+          <details id="start-options" class="start-options">
+            <summary>操作说明</summary>
+            <div class="start-keys">
+              <span class="keyboard">A / D 移动，W 跳跃，按住 S 趴下。</span>
+              <span class="keyboard">鼠标瞄准，左键攻击。拾到盾牌后按 F 举盾。</span>
+              <span class="touch-help">左摇杆移动，上推跳跃，下压趴下。</span>
+              <span class="touch-help">右摇杆瞄准，按住攻击。拾到盾牌后点「举盾」。</span>
+            </div>
+          </details>
+          <details id="run-review" class="run-review" hidden>
+            <summary>本轮复盘</summary>
+            <ul id="run-review-list"></ul>
+          </details>
+        </div>
+      </div>
+      <video id="story-film" class="story-film" preload="none" playsinline muted aria-hidden="true" hidden></video>
+      <div class="intro" id="intro" hidden>
+        <header>
+          <div class="intro-kicker" id="story-chapter"></div>
+          <h2 id="story-title"></h2>
+          <div id="film-location" class="film-location" hidden></div>
+        </header>
+        <div class="story-footer">
+          <div class="story-dialogue" id="story-dialogue" aria-live="polite" aria-atomic="true" hidden>
+            <b id="story-speaker"></b>
+            <p id="opening-caption"></p>
+          </div>
+          <button id="skip" type="button">跳过剧情 <kbd>Esc</kbd></button>
+        </div>
+      </div>
+    </section>
+    <section class="touch-controls" id="touch-controls" aria-label="手机操作">
+      <button id="move-stick" class="touch-stick" type="button" aria-label="移动摇杆，向上推跳跃，向下压趴下"><span
+          aria-hidden="true"></span><b>移动 · 跳跃 · 趴下</b></button>
+      <div class="touch-attack">
+        <button id="rocket-touch" type="button" aria-pressed="false" hidden>火箭筒</button>
+        <button id="guard-touch" type="button" aria-label="举起中南校徽盾牌" hidden>举盾</button>
+        <button id="aim-touch" class="touch-stick" type="button" aria-label="攻击摇杆，拖动瞄准，按住攻击"><span id="aim-knob"
+            aria-hidden="true"></span><b>瞄准 · 攻击</b></button>
+      </div>
+    </section>
+    <footer class="controls">
+      <span class="keyboard"><kbd>A</kbd> <kbd>D</kbd> 移动</span>
+      <span class="keyboard"><kbd>W</kbd> 跳跃</span>
+      <span class="keyboard"><kbd>S</kbd> 按住趴下</span>
+      <span class="keyboard">鼠标瞄准 · 左键攻击</span>
+      <span class="keyboard"><kbd>Esc</kbd> 暂停</span>
+      <span class="keyboard" id="rocket-help" hidden><kbd>R</kbd> 切换火箭筒</span>
+      <span class="keyboard" id="special-help" hidden><kbd>Q</kbd> 切换本关武器</span>
+      <span class="keyboard" id="guard-help" hidden><kbd>F</kbd> 举起校徽盾牌</span>
+      <span class="touch-help">左摇杆左右移动，上推跳跃，下压趴下</span>
+      <span class="touch-help">右摇杆瞄准，按住攻击</span>
+      <span>贴近敌人自动切换手刃</span>
+      <span class="sound-status" id="sound-status" role="status">配乐：《爽爽的中南》8-bit</span>
+    </footer>
+  </main>
+  <script defer src="./vendor/peerjs.min.js"></script>
+  <script defer src="./output/game.js"></script>
+</body>
+
+</html>
