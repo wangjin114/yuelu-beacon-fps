@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { SOURCE_HTML_PATH, extractAssetsFromHtml } from "./extract-assets.mjs";
 
-const ROOT = process.cwd();
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS_PAYLOAD_PATH = path.join(ROOT, "build", "assets-payload.html");
 const TEMPLATE_PATH = path.join(ROOT, "src", "index.template.html");
 const STYLES_PATH = path.join(ROOT, "src", "styles.css");

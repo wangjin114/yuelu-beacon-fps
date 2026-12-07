@@ -11,6 +11,15 @@ import type {
 import { MISSION_RECEIPTS, STORIES, type StoryChapter } from "../generated/story-meta.ts";
 import { MAX_SHIELD, POINTS_PER_UNUSED_REVIVE } from "../combat/scoring.ts";
 import { STAGES } from "../world/stages.ts";
+import {
+  DEFAULT_KEY_BINDINGS,
+  KEY_ACTION_SPECS,
+  formatKeyCode,
+  getActionLabel,
+  isDefaultKeyBindings,
+  type KeyAction,
+  type KeyBindings
+} from "../input/key-bindings.ts";
 
 interface ScoreFeedEntry {
   el: HTMLDivElement;
@@ -38,7 +47,17 @@ export interface OverlayActionHandlers {
   onToggleMute: () => void;
   onTogglePause: () => void;
   onSensitivityChange: (sens: number) => void;
+  onOpenKeymap: () => void;
+  onBindKey: (action: KeyAction, code: string) => {
+    bindings: KeyBindings;
+    changed: boolean;
+    swappedWith: KeyAction | null;
+  };
+  onResetKeys: () => KeyBindings;
 }
+
+const DEFAULT_KEYMAP_HINT =
+  "点击右侧键位后按下新按键即可绑定，冲突键位将自动互换；鼠标左键开火、右键开镜、滚轮切枪与 Esc 暂停保持固定。";
 
 export class HudController {
   private readonly viewportEl: HTMLElement;
@@ -49,6 +68,7 @@ export class HudController {
   // Masthead & footer controls
   private readonly csuEmblemEl: HTMLImageElement;
   private readonly hnuEmblemEl: HTMLImageElement;
+  private readonly keymapBtn: HTMLButtonElement;
   private readonly musicStyleBtn: HTMLButtonElement;
   private readonly musicUploadBtn: HTMLButtonElement;
   private readonly audioFileInput: HTMLInputElement;
@@ -118,8 +138,23 @@ export class HudController {
   private readonly tertiaryBtn: HTMLButtonElement;
   private readonly sensSlider: HTMLInputElement;
   private readonly sensValEl: HTMLElement;
+  private readonly menuKeymapBtn: HTMLButtonElement;
+  private readonly keybindGridEl: HTMLElement;
   private readonly runReviewEl: HTMLDetailsElement;
   private readonly runReviewListEl: HTMLUListElement;
+
+  // Keybinding Customization Dialog Layer (#keymap-modal)
+  private readonly keymapModalEl: HTMLElement;
+  private readonly keymapStatusEl: HTMLElement;
+  private readonly keymapResetBtn: HTMLButtonElement;
+  private readonly keymapCloseBtn: HTMLButtonElement;
+  private readonly keymapMovementListEl: HTMLElement;
+  private readonly keymapCombatListEl: HTMLElement;
+  private readonly keymapHintEl: HTMLElement;
+  private readonly keymapCells = new Map<KeyAction, HTMLButtonElement>();
+  private currentBindings: KeyBindings = { ...DEFAULT_KEY_BINDINGS };
+  private keymapOpen = false;
+  private capturingAction: KeyAction | null = null;
 
   // Embedded media caches
   private schoolBadgeUri = "";
@@ -153,6 +188,7 @@ export class HudController {
 
     this.csuEmblemEl = q("csu-emblem");
     this.hnuEmblemEl = q("hnu-emblem");
+    this.keymapBtn = q("keymap-btn");
     this.musicStyleBtn = q("music-style-btn");
     this.musicUploadBtn = q("music-upload-btn");
     this.audioFileInput = q("audio-file");
@@ -217,11 +253,23 @@ export class HudController {
     this.tertiaryBtn = q("tertiary-btn");
     this.sensSlider = q("sens-slider");
     this.sensValEl = q("sens-val");
+    this.menuKeymapBtn = q("menu-keymap-btn");
+    this.keybindGridEl = q("keybind-grid");
     this.runReviewEl = q("run-review");
     this.runReviewListEl = q("run-review-list");
 
+    this.keymapModalEl = q("keymap-modal");
+    this.keymapStatusEl = q("keymap-status");
+    this.keymapResetBtn = q("keymap-reset-btn");
+    this.keymapCloseBtn = q("keymap-close-btn");
+    this.keymapMovementListEl = q("keymap-list-movement");
+    this.keymapCombatListEl = q("keymap-list-combat");
+    this.keymapHintEl = q("keymap-hint");
+
+    this.buildKeymapRows(handlers);
     this.loadEmbeddedAssets();
     this.bindEvents(handlers);
+    this.syncKeyBindings(this.currentBindings);
   }
 
   private loadEmbeddedAssets(): void {
@@ -295,6 +343,80 @@ export class HudController {
 
     this.muteBtn.addEventListener("click", () => handlers.onToggleMute());
     this.pauseBtn.addEventListener("click", () => handlers.onTogglePause());
+    this.keymapBtn.addEventListener("click", () => this.openKeymapModal(handlers));
+    this.menuKeymapBtn.addEventListener("click", () => this.openKeymapModal(handlers));
+    this.keymapCloseBtn.addEventListener("click", () => this.closeKeymapModal());
+    this.keymapResetBtn.addEventListener("click", () => {
+      const restored = handlers.onResetKeys();
+      this.capturingAction = null;
+      this.syncKeyBindings(restored);
+      this.setKeymapHint("已恢复全部默认战术键位。", "normal");
+    });
+    this.keymapModalEl.addEventListener("click", e => {
+      if (e.target === this.keymapModalEl) {
+        if (this.capturingAction) {
+          this.cancelKeyCapture();
+        } else {
+          this.closeKeymapModal();
+        }
+      }
+    });
+
+    // Capture-phase listener ensures picked keys or Esc inside the modal never leak into gameplay
+    window.addEventListener(
+      "keydown",
+      e => {
+        if (!this.keymapOpen) return;
+        e.stopPropagation();
+        if (e.repeat) {
+          e.preventDefault();
+          return;
+        }
+        if (this.capturingAction) {
+          e.preventDefault();
+          if (e.code === "Escape") {
+            this.cancelKeyCapture();
+            return;
+          }
+          const targetAction = this.capturingAction;
+          if (this.currentBindings[targetAction] === e.code) {
+            this.capturingAction = null;
+            this.refreshKeymapCells();
+            this.setKeymapHint(
+              `「${getActionLabel(targetAction)}」当前已绑定为 ${formatKeyCode(e.code)}。`,
+              "normal"
+            );
+            return;
+          }
+          const result = handlers.onBindKey(targetAction, e.code);
+          if (!result.changed) {
+            this.setKeymapHint("该系统功能键不可绑定，请按其他常规按键或按 Esc 取消。", "warn");
+            return;
+          }
+          this.capturingAction = null;
+          this.syncKeyBindings(result.bindings);
+          if (result.swappedWith) {
+            const prevKey = formatKeyCode(result.bindings[result.swappedWith]);
+            this.setKeymapHint(
+              `已将「${getActionLabel(targetAction)}」设为 ${formatKeyCode(e.code)}，原冲突动作「${getActionLabel(result.swappedWith)}」已自动互换为 ${prevKey}。`,
+              "normal"
+            );
+          } else {
+            this.setKeymapHint(
+              `已将「${getActionLabel(targetAction)}」设为 ${formatKeyCode(e.code)}。`,
+              "normal"
+            );
+          }
+          return;
+        }
+
+        if (e.code === "Escape") {
+          e.preventDefault();
+          this.closeKeymapModal();
+        }
+      },
+      true
+    );
 
     this.sensSlider.addEventListener("input", () => {
       const val = Number(this.sensSlider.value) || 1.0;
@@ -834,13 +956,19 @@ export class HudController {
       if (bar) bar.classList.toggle("empty", i >= shield);
     }
     this.livesCountEl.textContent = String(Math.max(0, lives - 1));
-    this.knifeStateEl.textContent = arsenal.meleeCooldown > 0 ? "冷却中" : "[V] 就绪";
+    const meleeKey = formatKeyCode(this.currentBindings.quickMelee);
+    const shieldKey = formatKeyCode(this.currentBindings.shield);
+    this.knifeStateEl.textContent = arsenal.meleeCooldown > 0 ? "冷却中" : `[${meleeKey}] 就绪`;
 
     const pills: string[] = [];
     if (arsenal.shieldTimer > 0) {
       pills.push(`<span class="buff-tag">🛡 校徽防暴盾 ${arsenal.shieldTimer.toFixed(1)}s</span>`);
     } else if (arsenal.hasShieldCharge) {
-      pills.push(`<span class="buff-tag">[F] 校徽战术盾 就绪</span>`);
+      const safeShieldKey = shieldKey
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+      pills.push(`<span class="buff-tag">[${safeShieldKey}] 校徽战术盾 就绪</span>`);
     }
     if (arsenal.slowTimer > 0) {
       pills.push(`<span class="buff-tag">⏱ 缓速力场 ${arsenal.slowTimer.toFixed(1)}s</span>`);
@@ -871,16 +999,23 @@ export class HudController {
       this.ammoReserveEl.textContent = "HE";
     }
 
+    const k1 = formatKeyCode(this.currentBindings.slot1);
+    const k2 = formatKeyCode(this.currentBindings.slot2);
+    const k3 = formatKeyCode(this.currentBindings.slot3);
+    const k4 = formatKeyCode(this.currentBindings.slot4);
+
     this.slot1El.classList.toggle("active", arsenal.activeWeapon === "rifle");
+    this.slot1El.textContent = `[${k1}] 突击步枪`;
     this.slot2El.classList.toggle("active", arsenal.activeWeapon === "dagger");
+    this.slot2El.textContent = `[${k2}] 战术匕首`;
     this.slot3El.classList.toggle("active", arsenal.activeWeapon === "special");
     this.slot3El.textContent =
       arsenal.specialKind && arsenal.specialAmmo > 0
-        ? `[3] ${arsenal.specialShort} (${arsenal.specialAmmo})`
-        : "[3] 特殊武器";
+        ? `[${k3}] ${arsenal.specialShort} (${arsenal.specialAmmo})`
+        : `[${k3}] 特殊武器`;
     this.slot4El.classList.toggle("active", arsenal.activeWeapon === "rocket");
     this.slot4El.textContent =
-      arsenal.rocketState === "held" ? "[4] 火箭筒 (1)" : "[4] 火箭筒";
+      arsenal.rocketState === "held" ? `[${k4}] 火箭筒 (1)` : `[${k4}] 火箭筒`;
   }
 
   private formatCompassStrip(heading: number): string {
@@ -1020,5 +1155,177 @@ export class HudController {
     });
     this.runReviewEl.hidden = false;
     this.runReviewEl.open = true;
+  }
+
+  // ===========================================================================
+  // Tactical Keybinding Editor & Live Key Hints
+  // ===========================================================================
+  public isKeymapOpen(): boolean {
+    return this.keymapOpen;
+  }
+
+  public syncKeyBindings(bindings: KeyBindings): void {
+    this.currentBindings = { ...bindings };
+    this.refreshKeymapCells();
+    this.renderKeybindSummaryGrid();
+
+    const jumpKey = formatKeyCode(this.currentBindings.jump);
+    this.skipBtn.textContent = `跳过简报 [${jumpKey} / Esc]`;
+    if (this.knifeStateEl.textContent !== "冷却中") {
+      this.knifeStateEl.textContent = `[${formatKeyCode(this.currentBindings.quickMelee)}] 就绪`;
+    }
+    this.slot1El.textContent = `[${formatKeyCode(this.currentBindings.slot1)}] 突击步枪`;
+    this.slot2El.textContent = `[${formatKeyCode(this.currentBindings.slot2)}] 战术匕首`;
+  }
+
+  private buildKeymapRows(handlers: OverlayActionHandlers): void {
+    this.keymapMovementListEl.innerHTML = "";
+    this.keymapCombatListEl.innerHTML = "";
+    this.keymapCells.clear();
+
+    for (const spec of KEY_ACTION_SPECS) {
+      const row = document.createElement("div");
+      row.className = "keymap-row";
+
+      const textWrap = document.createElement("div");
+      textWrap.className = "keymap-row-text";
+
+      const title = document.createElement("span");
+      title.className = "keymap-row-label";
+      title.textContent = spec.label;
+
+      const desc = document.createElement("span");
+      desc.className = "keymap-row-desc";
+      desc.textContent = spec.hint;
+
+      textWrap.append(title, desc);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "keymap-cell";
+      btn.dataset.action = spec.action;
+      btn.addEventListener("click", () => {
+        if (!this.keymapOpen) {
+          this.openKeymapModal(handlers);
+        }
+        this.beginKeyCapture(spec.action);
+      });
+
+      this.keymapCells.set(spec.action, btn);
+      row.append(textWrap, btn);
+
+      if (spec.category === "movement") {
+        this.keymapMovementListEl.append(row);
+      } else {
+        this.keymapCombatListEl.append(row);
+      }
+    }
+  }
+
+  private openKeymapModal(handlers: OverlayActionHandlers): void {
+    if (!this.keymapOpen) {
+      handlers.onOpenKeymap();
+    }
+    this.keymapOpen = true;
+    this.capturingAction = null;
+    this.keymapModalEl.hidden = false;
+    this.keymapBtn.setAttribute("aria-expanded", "true");
+    this.setKeymapHint(DEFAULT_KEYMAP_HINT, "normal");
+    this.refreshKeymapCells();
+  }
+
+  public closeKeymapModal(): void {
+    if (!this.keymapOpen) return;
+    this.keymapOpen = false;
+    this.capturingAction = null;
+    this.keymapModalEl.hidden = true;
+    this.keymapBtn.setAttribute("aria-expanded", "false");
+  }
+
+  private beginKeyCapture(action: KeyAction): void {
+    if (this.capturingAction === action) {
+      this.cancelKeyCapture();
+      return;
+    }
+    this.capturingAction = action;
+    this.refreshKeymapCells();
+    this.setKeymapHint(`正在为「${getActionLabel(action)}」录制新按键 · 按 Esc 取消本次修改。`, "active");
+  }
+
+  private cancelKeyCapture(): void {
+    this.capturingAction = null;
+    this.refreshKeymapCells();
+    this.setKeymapHint(DEFAULT_KEYMAP_HINT, "normal");
+  }
+
+  private setKeymapHint(message: string, tone: "normal" | "active" | "warn"): void {
+    this.keymapHintEl.textContent = message;
+    this.keymapHintEl.classList.toggle("active", tone === "active");
+    this.keymapHintEl.classList.toggle("warn", tone === "warn");
+  }
+
+  private refreshKeymapCells(): void {
+    for (const spec of KEY_ACTION_SPECS) {
+      const cell = this.keymapCells.get(spec.action);
+      if (!cell) continue;
+      const isCapturing = this.capturingAction === spec.action;
+      const code = this.currentBindings[spec.action];
+      const isCustom = code !== spec.defaultCode;
+      cell.textContent = isCapturing ? "请按键…" : formatKeyCode(code);
+      cell.classList.toggle("capturing", isCapturing);
+      cell.classList.toggle("customized", !isCapturing && isCustom);
+    }
+
+    const allDefault = isDefaultKeyBindings(this.currentBindings);
+    this.keymapStatusEl.textContent = allDefault ? "默认键位" : "已自定义";
+    this.keymapStatusEl.classList.toggle("customized", !allDefault);
+  }
+
+  private renderKeybindSummaryGrid(): void {
+    const b = this.currentBindings;
+    const k = (act: KeyAction): string => formatKeyCode(b[act]);
+    const makeLine = (parts: Array<{ kbd?: string; text?: string }>): HTMLDivElement => {
+      const div = document.createElement("div");
+      for (const p of parts) {
+        if (p.kbd !== undefined) {
+          const kbdEl = document.createElement("kbd");
+          kbdEl.textContent = p.kbd;
+          div.append(kbdEl);
+        }
+        if (p.text !== undefined) {
+          div.append(document.createTextNode(p.text));
+        }
+      }
+      return div;
+    };
+
+    const moveCluster =
+      b.moveForward === "KeyW" &&
+      b.moveLeft === "KeyA" &&
+      b.moveBackward === "KeyS" &&
+      b.moveRight === "KeyD"
+        ? "WASD"
+        : `${k("moveForward")}/${k("moveLeft")}/${k("moveBackward")}/${k("moveRight")}`;
+
+    this.keybindGridEl.replaceChildren(
+      makeLine([{ kbd: moveCluster }, { text: " 移动 / " }, { kbd: k("sprint") }, { text: " 战术冲刺" }]),
+      makeLine([{ kbd: k("jump") }, { text: " 跳跃跨沟与躲避贴地波" }]),
+      makeLine([{ kbd: k("crouchToggle") }, { text: " 切换下蹲 / " }, { kbd: k("crouchHold") }, { text: " 下蹲滑铲" }]),
+      makeLine([{ kbd: "左键" }, { text: " 开火·连斩 / " }, { kbd: "右键" }, { text: " 开镜·重刺" }]),
+      makeLine([
+        { kbd: `${k("slot1")} ${k("slot2")} ${k("slot3")} ${k("slot4")} ${k("quickSwitch")}` },
+        { text: " 切枪 / " },
+        { kbd: k("reload") },
+        { text: " 换弹" }
+      ]),
+      makeLine([
+        { kbd: k("quickMelee") },
+        { text: " 快刀 / " },
+        { kbd: k("shield") },
+        { text: " 防暴盾 / " },
+        { kbd: k("inspect") },
+        { text: " 检视" }
+      ])
+    );
   }
 }

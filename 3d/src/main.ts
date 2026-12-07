@@ -63,6 +63,19 @@ import { TacticalSceneManager } from "./render/scene-manager.ts";
 import { ViewmodelController } from "./render/viewmodel.ts";
 import { TacticalSoundEngine } from "./audio/sound-engine.ts";
 import { HudController } from "./ui/hud.ts";
+import {
+  KEY_ACTION_SPECS,
+  formatKeyCode,
+  isActionActive,
+  loadKeyBindings,
+  matchesActionEventCode,
+  resetKeyBindings,
+  resolveDiscreteKeyAction,
+  setKeyBinding,
+  shouldAdvanceIntro,
+  type KeyAction,
+  type KeyBindings
+} from "./input/key-bindings.ts";
 
 interface CheckpointSnapshot {
   sectionIndex: number;
@@ -121,6 +134,7 @@ class YueluBeaconGame {
   private yaw = 0;
   private pitch = 0;
   private mouseSensitivity = 1.0;
+  private keyBindings: KeyBindings = loadKeyBindings();
   private keys = new Set<string>();
   private jumpQueued = false;
   private crouchToggled = false;
@@ -179,13 +193,41 @@ class YueluBeaconGame {
         this.syncAudioBar();
       },
       onTogglePause: () => {
+        this.hud.closeKeymapModal();
         if (this.mode === "playing") this.pauseGame();
         else if (this.mode === "paused") this.resumeGame();
       },
       onSensitivityChange: (sens: number) => {
         this.mouseSensitivity = sens;
+      },
+      onOpenKeymap: () => {
+        this.keys.clear();
+        this.fireHeld = false;
+        this.adsHeld = false;
+        this.crouchToggled = false;
+        if (this.mode === "playing") {
+          this.pauseGame();
+        } else {
+          this.releaseMouseLock();
+        }
+      },
+      onBindKey: (action: KeyAction, code: string) => {
+        const res = setKeyBinding(this.keyBindings, action, code);
+        if (res.changed) {
+          this.keyBindings = res.bindings;
+          this.keys.clear();
+          this.crouchToggled = false;
+        }
+        return res;
+      },
+      onResetKeys: () => {
+        this.keyBindings = resetKeyBindings();
+        this.keys.clear();
+        this.crouchToggled = false;
+        return this.keyBindings;
       }
     });
+    this.hud.syncKeyBindings(this.keyBindings);
 
     const { schoolBadge, robotBadge } = this.hud.getEmblemUris();
     const mats = createMaterialLibrary(schoolBadge, robotBadge);
@@ -343,85 +385,100 @@ class YueluBeaconGame {
     );
 
     window.addEventListener("keydown", e => {
-      if (e.repeat && !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.code)) {
-        this.keys.add(e.code);
-        return;
-      }
+      if (this.hud.isKeymapOpen()) return;
+
       this.keys.add(e.code);
 
+      if (this.mode === "playing") {
+        const { preventDefault, action } = resolveDiscreteKeyAction(this.keyBindings, e.code, e.repeat);
+        if (preventDefault) {
+          e.preventDefault();
+        }
+        if (e.repeat) return;
+        if (e.code === "Escape") {
+          this.pauseGame();
+          return;
+        }
+        switch (action) {
+          case "jump":
+            this.crouchToggled = false;
+            this.jumpQueued = true;
+            break;
+          case "sprint":
+            this.crouchToggled = false;
+            break;
+          case "crouchToggle":
+            this.crouchToggled = !this.crouchToggled;
+            break;
+          case "reload":
+            if (tryReloadRifle(this.arsenal)) {
+              this.sound.playReloadStart();
+            }
+            break;
+          case "slot1":
+            selectWeapon(this.arsenal, "rifle");
+            break;
+          case "slot2":
+            this.adsHeld = false;
+            selectWeapon(this.arsenal, "dagger");
+            break;
+          case "slot3":
+            selectWeapon(this.arsenal, "special");
+            break;
+          case "slot4":
+            selectWeapon(this.arsenal, "rocket");
+            break;
+          case "quickSwitch":
+            this.adsHeld = false;
+            quickSwitchWeapon(this.arsenal, 1);
+            break;
+          case "inspect":
+            tryTriggerInspect(this.arsenal);
+            break;
+          case "quickMelee":
+            this.performQuickMelee();
+            break;
+          case "shield":
+            if (tryRaiseShield(this.arsenal)) {
+              this.sound.playCue("shieldRaise");
+              this.hud.pushBanner("中南校徽防暴盾展开 · 1.0s 正面火力格挡", 1.5);
+            }
+            break;
+        }
+        return;
+      }
+
+      if (e.repeat) return;
+
       if (this.mode === "intro") {
-        if (e.code === "Space" || e.code === "Escape" || e.code === "Enter") {
+        if (
+          matchesActionEventCode(this.keyBindings, "jump", e.code) ||
+          e.code === "Space" ||
+          e.code === "Escape" ||
+          e.code === "Enter"
+        ) {
           e.preventDefault();
           this.finishIntro();
         }
         return;
       }
 
-      if (e.code === "Escape") {
-        if (this.mode === "playing") {
-          this.pauseGame();
-        } else if (this.mode === "paused" && performance.now() - this.pausedAtMs > 280) {
-          this.resumeGame();
-        }
-        return;
-      }
-
-      if (this.mode !== "playing") return;
-
-      switch (e.code) {
-        case "Space":
-          e.preventDefault();
-          this.crouchToggled = false;
-          this.jumpQueued = true;
-          break;
-        case "ShiftLeft":
-        case "ShiftRight":
-          this.crouchToggled = false;
-          break;
-        case "KeyC":
-          this.crouchToggled = !this.crouchToggled;
-          break;
-        case "KeyR":
-          if (tryReloadRifle(this.arsenal)) {
-            this.sound.playReloadStart();
-          }
-          break;
-        case "Digit1":
-          selectWeapon(this.arsenal, "rifle");
-          break;
-        case "Digit2":
-          this.adsHeld = false;
-          selectWeapon(this.arsenal, "dagger");
-          break;
-        case "Digit3":
-          selectWeapon(this.arsenal, "special");
-          break;
-        case "Digit4":
-          selectWeapon(this.arsenal, "rocket");
-          break;
-        case "KeyQ":
-          this.adsHeld = false;
-          quickSwitchWeapon(this.arsenal, 1);
-          break;
-        case "KeyT":
-          tryTriggerInspect(this.arsenal);
-          break;
-        case "KeyV":
-        case "KeyE":
-          this.performQuickMelee();
-          break;
-        case "KeyF":
-          if (tryRaiseShield(this.arsenal)) {
-            this.sound.playCue("shieldRaise");
-            this.hud.pushBanner("中南校徽防暴盾展开 · 1.0s 正面火力格挡", 1.5);
-          }
-          break;
+      if (e.code === "Escape" && this.mode === "paused" && performance.now() - this.pausedAtMs > 280) {
+        this.resumeGame();
       }
     });
 
     window.addEventListener("keyup", e => {
       this.keys.delete(e.code);
     });
+  }
+
+  private keyLabel(action: KeyAction): string {
+    return formatKeyCode(this.keyBindings[action]);
+  }
+
+  private isCodeBoundToAnyAction(code: string): boolean {
+    return KEY_ACTION_SPECS.some(spec => this.keyBindings[spec.action] === code);
   }
 
   private handleResize(): void {
@@ -479,6 +536,7 @@ class YueluBeaconGame {
   }
 
   private returnToTitle(): void {
+    this.hud.closeKeymapModal();
     this.releaseMouseLock();
     this.sound.stopStoryVoice();
     this.hud.stopIntroMedia();
@@ -528,9 +586,14 @@ class YueluBeaconGame {
     this.fireHeld = false;
     this.adsHeld = false;
     this.keys.clear();
+    if (this.hud.isKeymapOpen()) {
+      this.pauseGame();
+      return;
+    }
     this.requestMouseLock();
     const sec = this.stage.sections[this.sectionIndex] ?? this.stage.sections[0];
-    this.hud.pushBanner(`0${this.stage.index + 1} ${this.stage.name} · ${sec.name} — ${sec.hint}`, 4.0);
+    const dynamicHint = sec.hint.replace("按 C ", `按 [${this.keyLabel("crouchToggle")}] `);
+    this.hud.pushBanner(`0${this.stage.index + 1} ${this.stage.name} · ${sec.name} — ${dynamicHint}`, 4.0);
     this.syncAudioBar();
   }
 
@@ -825,7 +888,10 @@ class YueluBeaconGame {
     ) {
       this.sound.playCue("emptyClick");
       this.arsenal.fireCooldown = 0.26;
-      this.hud.pushBanner("主步枪弹药耗尽 · 按 [2] 切换战术匕首近战突进或寻找弹药箱", 2.2);
+      this.hud.pushBanner(
+        `主步枪弹药耗尽 · 按 [${this.keyLabel("slot2")}] 切换战术匕首近战突进或寻找弹药箱`,
+        2.2
+      );
       return;
     }
 
@@ -1105,6 +1171,10 @@ class YueluBeaconGame {
   }
 
   private stepIntro(dt: number): void {
+    if (!shouldAdvanceIntro(this.hud.isKeymapOpen())) {
+      this.sound.stopStoryVoice();
+      return;
+    }
     this.introTime += dt;
     const chapterIdx = this.isEpilogue ? 4 : this.levelIndex;
     const story = STORIES[chapterIdx];
@@ -1139,9 +1209,13 @@ class YueluBeaconGame {
     this.shakeRollVel += (-sk * this.shakeRoll - sd * this.shakeRollVel) * shakeDt;
     this.shakeRoll += this.shakeRollVel * shakeDt;
 
-    // Optional keyboard arrow look fallback
-    const keyTurn = (Number(this.keys.has("ArrowRight")) - Number(this.keys.has("ArrowLeft"))) * 2.1 * rawDt;
-    const keyPitch = (Number(this.keys.has("ArrowUp")) - Number(this.keys.has("ArrowDown"))) * 1.6 * rawDt;
+    // Optional keyboard arrow look fallback (automatically disabled for any arrow key bound to gameplay)
+    const lookRight = !this.isCodeBoundToAnyAction("ArrowRight") && this.keys.has("ArrowRight");
+    const lookLeft = !this.isCodeBoundToAnyAction("ArrowLeft") && this.keys.has("ArrowLeft");
+    const lookUp = !this.isCodeBoundToAnyAction("ArrowUp") && this.keys.has("ArrowUp");
+    const lookDown = !this.isCodeBoundToAnyAction("ArrowDown") && this.keys.has("ArrowDown");
+    const keyTurn = (Number(lookRight) - Number(lookLeft)) * 2.1 * rawDt;
+    const keyPitch = (Number(lookUp) - Number(lookDown)) * 1.6 * rawDt;
     if (keyTurn !== 0 || keyPitch !== 0) {
       this.yaw += keyTurn;
       this.pitch = clamp(this.pitch + keyPitch, -1.32, 1.32);
@@ -1151,18 +1225,22 @@ class YueluBeaconGame {
     updateMovingDecks(this.decks, this.levelTime);
 
     // 2. Step Player 3D Kinematics
-    const forwardInput = Number(this.keys.has("KeyW")) - Number(this.keys.has("KeyS"));
-    const rightInput = Number(this.keys.has("KeyD")) - Number(this.keys.has("KeyA"));
+    const forwardInput =
+      Number(isActionActive(this.keyBindings, "moveForward", this.keys)) -
+      Number(isActionActive(this.keyBindings, "moveBackward", this.keys));
+    const rightInput =
+      Number(isActionActive(this.keyBindings, "moveRight", this.keys)) -
+      Number(isActionActive(this.keyBindings, "moveLeft", this.keys));
     const targetWalkRoll =
       -rightInput * 0.017 * (1 - this.viewmodel.adsBlend * 0.65) +
       (this.physics.slideTimer > 0 ? 0.035 : 0);
     this.walkRoll += (targetWalkRoll - this.walkRoll) * Math.min(1, rawDt * 12);
 
-    const crouchHeld = this.keys.has("ControlLeft") || this.keys.has("ControlRight");
+    const crouchHeld = isActionActive(this.keyBindings, "crouchHold", this.keys);
     const wantsCrouch = crouchHeld || this.crouchToggled;
     const isDagger = this.arsenal.activeWeapon === "dagger";
     const wantsSprint =
-      (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")) &&
+      isActionActive(this.keyBindings, "sprint", this.keys) &&
       forwardInput > 0 &&
       !this.adsHeld &&
       (isDagger || (!this.fireHeld && this.arsenal.fireCooldown <= 0.02));
@@ -1413,7 +1491,10 @@ class YueluBeaconGame {
         this.hud.pushBanner(`已装备【${this.stage.special?.label}】×${this.arsenal.specialAmmo}`, 3.0);
       } else if (g.type === "guard") {
         this.arsenal.hasShieldCharge = true;
-        this.hud.pushBanner("获得【中南校徽防暴盾】· 按 [F] 展开 1.0s 正面格挡", 3.2);
+        this.hud.pushBanner(
+          `获得【中南校徽防暴盾】· 按 [${this.keyLabel("shield")}] 展开 1.0s 正面格挡`,
+          3.2
+        );
       } else if (g.type === "slow") {
         this.arsenal.slowTimer = SLOW_MODULE_DURATION;
         this.hud.pushBanner("战术缓速力场已启动 · 敌军火力与机动减速 12s", 3.2);

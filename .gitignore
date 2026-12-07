@@ -1,6 +1,8 @@
-node_modules/
+**/node_modules/
 build/
 dist/
+3d/build/
+3d/dist/
 .superpowers/
 .codegraph/
 .projectmem/

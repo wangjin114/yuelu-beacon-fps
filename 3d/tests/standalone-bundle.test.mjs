@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-const DIST_HTML = path.resolve("dist", "解放湖大（第一人称版·使命召唤风）.html");
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DIST_HTML = path.join(PROJECT_ROOT, "dist", "解放湖大（第一人称版·使命召唤风）.html");
 
 test("standalone offline HTML bundle exists, has zero external asset links, valid JSON blocks, and valid JS syntax", () => {
   assert.equal(fs.existsSync(DIST_HTML), true, `Expected bundled HTML at ${DIST_HTML}`);

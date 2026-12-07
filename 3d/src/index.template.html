@@ -30,6 +30,7 @@
           </span>
         </div>
         <div class="actions">
+          <button id="keymap-btn" type="button" aria-haspopup="dialog" aria-expanded="false">按键设置</button>
           <button id="music-style-btn" type="button">配乐：爽爽的中南</button>
           <button id="music-upload-btn" type="button">自选音频</button>
           <button id="contrast-btn" type="button">高对比度</button>
@@ -153,6 +154,7 @@
               <label for="sens-slider">鼠标瞄准灵敏度</label>
               <input id="sens-slider" type="range" min="0.3" max="2.5" step="0.1" value="1.0" />
               <span id="sens-val">1.0x</span>
+              <button id="menu-keymap-btn" class="btn-keymap-inline" type="button">更改键位</button>
             </div>
 
             <details id="run-review" class="aar-details" hidden>
@@ -160,14 +162,49 @@
               <ul id="run-review-list"></ul>
             </details>
 
-            <div class="keybind-grid">
+            <div id="keybind-grid" class="keybind-grid">
               <div><kbd>WASD</kbd> 移动 / <kbd>Shift</kbd> 战术冲刺</div>
               <div><kbd>Space</kbd> 跳跃跨沟与躲避贴地波</div>
               <div><kbd>C</kbd> 切换下蹲 / <kbd>Ctrl</kbd> 冲刺滑铲</div>
               <div><kbd>左键</kbd> 开火·连斩 / <kbd>右键</kbd> 开镜·重刺</div>
               <div><kbd>1 2 3 4 Q</kbd> 切枪·副武器匕首 / <kbd>R</kbd> 换弹</div>
-              <div><kbd>V / E</kbd> 快刀 / <kbd>F</kbd> 防暴盾 / <kbd>T</kbd> 检视</div>
+              <div><kbd>V</kbd> 快刀 / <kbd>F</kbd> 防暴盾 / <kbd>T</kbd> 检视</div>
             </div>
+          </div>
+        </section>
+
+        <section
+          id="keymap-modal"
+          class="keymap-layer"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="keymap-title"
+          hidden
+        >
+          <div class="keymap-card">
+            <header class="keymap-header">
+              <h2 id="keymap-title" class="keymap-title">按键设置</h2>
+              <span id="keymap-status" class="keymap-status">默认键位</span>
+              <div class="keymap-header-actions">
+                <button id="keymap-reset-btn" type="button">恢复默认</button>
+                <button id="keymap-close-btn" class="btn-primary btn-keymap-done" type="button">完成返回</button>
+              </div>
+            </header>
+
+            <div class="keymap-columns">
+              <div class="keymap-group">
+                <h3 class="keymap-group-title">机动与身法</h3>
+                <div id="keymap-list-movement" class="keymap-list"></div>
+              </div>
+              <div class="keymap-group">
+                <h3 class="keymap-group-title">武器与战术装备</h3>
+                <div id="keymap-list-combat" class="keymap-list"></div>
+              </div>
+            </div>
+
+            <p id="keymap-hint" class="keymap-hint">
+              点击右侧键位后按下新按键即可绑定，冲突键位将自动互换；鼠标左键开火、右键开镜、滚轮切枪与 Esc 暂停保持固定。
+            </p>
           </div>
         </section>
       </main>
