@@ -1,4 +1,5 @@
 import { GROUND, H, MAX_SHIELD } from '../Constants.js';
+import { satisfies } from './ModVersions.js';
 import { bound } from '../../../lib/game2d/math.js';
 import { LevelCatalog } from '../world/LevelCatalog.js';
 import * as LibMath from '../../../lib/game2d/math.js';
@@ -116,6 +117,58 @@ export class ModHost {
         return this.entries
             .map(entry => `${entry.entry.id}@${entry.entry.version ?? '0'}`)
             .sort();
+    }
+    /** Requirements declared by one manifest entry, already normalized. */
+    dependenciesOf(entry) {
+        const required = entry.required;
+        if (!Array.isArray(required))
+            return [];
+        const result = [];
+        for (const item of required) {
+            if (typeof item === 'string') {
+                const at = item.lastIndexOf('@');
+                const id = (at > 0 ? item.slice(0, at) : item).trim();
+                const version = at > 0 ? item.slice(at + 1).trim() : '';
+                if (id)
+                    result.push(version ? { id, version } : { id });
+                continue;
+            }
+            if (!item || typeof item.id !== 'string' || !item.id.trim())
+                continue;
+            const version = typeof item.version === 'string' ? item.version.trim() : '';
+            result.push(version ? { id: item.id.trim(), version } : { id: item.id.trim() });
+        }
+        return result;
+    }
+    /** Whether one version string satisfies an optional range. */
+    versionMatches(version, range) {
+        return range ? satisfies(version, range) : true;
+    }
+    /** Requirements of one entry together with their current state. */
+    requirementStatus(entry) {
+        return this.dependenciesOf(entry).map(requirement => {
+            const advertised = this.available.find(item => item.id === requirement.id);
+            const loaded = this.entries.find(item => item.entry.id === requirement.id);
+            const available = !!advertised && this.versionMatches(advertised.version, requirement.version);
+            const satisfied = !!loaded && this.versionMatches(loaded.entry.version, requirement.version);
+            return {
+                id: requirement.id,
+                name: advertised?.name ?? requirement.id,
+                version: requirement.version,
+                present: !!advertised,
+                active: !!loaded,
+                activeVersion: loaded?.entry.version,
+                available,
+                satisfied
+            };
+        });
+    }
+    /** Active mods that still require this id and would block unloading it. */
+    dependentsOf(id) {
+        return this.entries
+            .map(entry => entry.entry)
+            .filter(entry => entry.id !== id &&
+            this.dependenciesOf(entry).some(requirement => requirement.id === id));
     }
     canLoad() {
         return typeof document !== 'undefined';
@@ -471,13 +524,49 @@ export class ModHost {
         if (this.isActive(id))
             return;
         try {
-            const url = new URL(entry.entry, this.base ?? location.href).href;
-            this.entries.push(await this.instantiate(entry, url));
-            console.info(`[mod] loaded ${entry.name ?? entry.id}`);
+            await this.loadWithDependencies(entry, []);
         }
         catch (error) {
             this.report(entry, error);
         }
+    }
+    /**
+     * Load one entry after every mod it requires.
+     *
+     * Requirements are resolved recursively and validated against the
+     * versions advertised by the manifest. A missing or mismatched dependency
+     * rejects the request as a whole, so a mod never runs with half of its
+     * requirements satisfied. Mods without `required` keep the old behavior.
+     */
+    async loadWithDependencies(entry, stack) {
+        if (this.isActive(entry.id))
+            return;
+        const chain = [...stack, entry.id];
+        if (stack.includes(entry.id)) {
+            throw new Error(`MOD 依赖出现循环：${chain.join(' → ')}`);
+        }
+        for (const requirement of this.dependenciesOf(entry)) {
+            const dependency = this.available.find(item => item.id === requirement.id);
+            const range = requirement.version ? `（要求 ${requirement.version}）` : '';
+            if (!dependency) {
+                throw new Error(`缺少依赖 MOD ${requirement.id}${range}`);
+            }
+            if (!this.versionMatches(dependency.version, requirement.version)) {
+                throw new Error(`依赖 MOD ${dependency.name ?? dependency.id} 版本 ${dependency.version ?? '未知'} 不满足 ${requirement.version}`);
+            }
+            const loaded = this.entries.find(item => item.entry.id === requirement.id);
+            if (loaded && !this.versionMatches(loaded.entry.version, requirement.version)) {
+                throw new Error(`已加载的依赖 MOD ${dependency.name ?? dependency.id} 版本 ${loaded.entry.version ?? '未知'} 不满足 ${requirement.version}`);
+            }
+            await this.loadWithDependencies(dependency, chain);
+        }
+        await this.activate(entry);
+    }
+    /** Inject one entry's script and keep the resulting mod record. */
+    async activate(entry) {
+        const url = new URL(entry.entry, this.base ?? location.href).href;
+        this.entries.push(await this.instantiate(entry, url));
+        console.info(`[mod] loaded ${entry.name ?? entry.id}`);
     }
     /** Load one classic mod script and turn it into a live mod entry. */
     async instantiate(entry, url) {
@@ -531,6 +620,12 @@ export class ModHost {
         const index = this.entries.findIndex(entry => entry.entry.id === id);
         if (index < 0)
             return false;
+        const dependents = this.dependentsOf(id);
+        if (dependents.length) {
+            const names = dependents.map(entry => entry.name ?? entry.id).join('、');
+            console.warn(`[mod] 无法卸载 ${id}：仍被 ${names} 依赖`);
+            return false;
+        }
         const [entry] = this.entries.splice(index, 1);
         for (const subscription of entry.subscriptions)
             subscription.dispose();

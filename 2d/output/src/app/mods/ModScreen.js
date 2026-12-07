@@ -67,7 +67,7 @@ export class ModScreen {
             this.hint.textContent = '游戏已开始 · MOD 已锁定，结束本局并回到标题后才能重新选择。';
         }
         else {
-            this.hint.textContent = '带「默认开启」标记的 MOD 会自动加载 · 开始游戏或联机后不能修改 · 联机双方必须加载相同的 MOD。';
+            this.hint.textContent = '带「默认开启」标记的 MOD 会自动加载 · 有依赖的 MOD 会先自动加载依赖 · 开始游戏或联机后不能修改 · 联机双方必须加载相同的 MOD。';
         }
         this.list.replaceChildren(...this.mods.manifest.map(entry => this.buildRow(entry, locked)));
         if (!this.mods.manifest.length) {
@@ -88,18 +88,63 @@ export class ModScreen {
         text.append(title);
         if (entry.description)
             text.append(this.node('small', 'mod-description', entry.description));
+        const statuses = this.mods.requirementStatus(entry);
+        const requirements = this.buildRequirements(statuses);
+        if (requirements)
+            text.append(requirements);
         const active = this.mods.isActive(entry.id);
+        const dependents = active ? this.mods.dependentsOf(entry.id) : [];
+        if (dependents.length) {
+            const names = dependents.map(item => item.name ?? item.id).join('、');
+            text.append(this.node('small', 'mod-dependents', `被依赖：${names}`));
+        }
         const failure = this.mods.rejected.find(item => item.entry.id === entry.id);
         if (!active && failure?.error) {
             text.append(this.node('small', 'mod-error', `加载失败：${failure.error}`));
         }
-        const label = active ? (locked ? '已加载' : '取消') : '加载';
+        const missing = statuses.filter(item => !item.available);
+        const missingNames = missing
+            .map(item => `${item.name}${item.version ? ` ${item.version}` : ''}`)
+            .join('、');
+        if (!active && missing.length) {
+            text.append(this.node('small', 'mod-error', `缺少可用的依赖：${missingNames}`));
+        }
+        const blocked = dependents.length > 0;
+        const label = active ? (locked ? '已加载' : blocked ? '被依赖' : '取消') : '加载';
         const button = this.button(label, () => void this.toggleEntry(entry));
         button.classList.add('mod-toggle-entry');
         button.classList.toggle('active', active);
-        button.disabled = locked || this.busy || !this.mods.supported;
+        button.disabled = locked || this.busy || !this.mods.supported || blocked
+            || (!active && missing.length > 0);
+        if (!active && missing.length) {
+            button.title = `缺少可用的依赖：${missingNames}`;
+        }
+        else if (blocked) {
+            button.title = `需要先取消依赖它的 MOD：${dependents.map(item => item.name ?? item.id).join('、')}`;
+        }
         row.append(text, button);
         return row;
+    }
+    /** Render the optional `required` list of one entry. */
+    buildRequirements(statuses) {
+        if (!statuses.length)
+            return null;
+        const line = this.node('small', 'mod-requires');
+        line.append(this.node('span', 'mod-requires-label', '前置模组：'));
+        statuses.forEach((status, index) => {
+            if (index)
+                line.append(document.createTextNode('、'));
+            const text = `${status.name}${status.version ? ` ${status.version}` : ''}`;
+            const item = this.node('span', 'mod-require', text);
+            item.classList.toggle('satisfied', status.satisfied);
+            item.classList.toggle('missing', !status.present || !status.available);
+            item.classList.toggle('pending', status.available && !status.satisfied);
+            if (status.active && !status.satisfied) {
+                item.title = `已加载版本 ${status.activeVersion ?? '未知'}，不满足 ${status.version ?? '要求'}`;
+            }
+            line.append(item);
+        });
+        return line;
     }
     async toggleEntry(entry) {
         if (this.mods.locked || this.busy)
@@ -159,6 +204,13 @@ export class ModScreen {
             '.mod-version{margin-left:8px;padding:0 5px;border:1px solid #3f3f3f;color:#8c8c8c;font-size:11px;font-weight:400}',
             '.mod-default{margin-left:8px;padding:0 5px;border:1px solid #6b6b6b;color:#f2f2f2;font-size:11px;font-weight:400}',
             '.mod-description{color:#8c8c8c;font-size:11px}',
+            '.mod-requires{color:#8c8c8c;font-size:11px}',
+            '.mod-requires-label{color:#bdbdbd}',
+            '.mod-require{padding:0 4px;border:1px solid #3f3f3f}',
+            '.mod-require.satisfied{color:#9fe3c8;border-color:#3f6f5f}',
+            '.mod-require.pending{color:#f0cf8a;border-color:#7a6335}',
+            '.mod-require.missing{color:#ff9c85;border-color:#7a4235}',
+            '.mod-dependents{color:#8fa8c8;font-size:11px}',
             '.mod-error{color:#ff9c85;font-size:11px}',
             '.mod-note{margin:6px 0 0;color:#8c8c8c;font-size:12px}',
             '.mod-screen .mod-btn{padding:7px 14px;background:#141414;border:1px solid #4a4a4a;color:#e6e6e6;font:13px/1.4 inherit;cursor:pointer}',

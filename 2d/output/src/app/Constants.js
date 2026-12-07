@@ -4,9 +4,7 @@
  * The simulation, the renderer and the audio graph all read from here, so
  * balance passes never have to hunt for magic literals across the code base.
  */
-// ---------------------------------------------------------------
 // Presentation
-// ---------------------------------------------------------------
 /** Logical canvas height. */
 export const H = 540;
 /** Y coordinate of the walkable ground line. */
@@ -27,9 +25,7 @@ export const DAMAGE_SHAKE_MAGNITUDE = 4;
 /** Total jitter time and sampling step, both in milliseconds. */
 export const DAMAGE_SHAKE_DURATION = 140;
 export const DAMAGE_SHAKE_INTERVAL = 24;
-// ---------------------------------------------------------------
 // Player
-// ---------------------------------------------------------------
 /** Horizontal speeds while walking and while crawling. */
 export const WALK_SPEED = 254;
 export const CRAWL_SPEED = 112;
@@ -58,9 +54,7 @@ export const POINTS_PER_UNUSED_REVIVE = 1000;
 /** How long the crest shield stays raised, and how long it flashes. */
 export const SHIELD_DURATION = 1;
 export const SHIELD_BLOCK_FLASH = .19;
-// ---------------------------------------------------------------
 // Weapons
-// ---------------------------------------------------------------
 /** Rifle cadence, recoil and bullet speed. */
 export const RIFLE_COOLDOWN = .113;
 export const RIFLE_RECOIL = .075;
@@ -110,9 +104,7 @@ export const ORB_DEPLOY_STAGGER = .27;
 export const ORB_DEPLOY_POINTS = [
     [-252, 391], [-157, 330], [-72, 391]
 ];
-// ---------------------------------------------------------------
 // Robots
-// ---------------------------------------------------------------
 /** Bullet speed for regular robots and for armored ones. */
 export const ENEMY_BULLET_SPEED = 316;
 export const ARMORED_BULLET_SPEED = 343;
@@ -160,9 +152,7 @@ export const CLEAR_AWARD_RULES = [
 ];
 /** Minimum camera pan used by the ending set piece. */
 export const ENDING_MIN_DURATION = 1.8;
-// ---------------------------------------------------------------
 // Story and UI
-// ---------------------------------------------------------------
 /** Seconds the story title stays on screen before the insert takes over. */
 export const STORY_TITLE_HOLD = 3.55;
 /** Seconds of story clock given up before a beat's voice can start mid-way. */

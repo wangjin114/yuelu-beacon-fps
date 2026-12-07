@@ -26,9 +26,7 @@ __define("output/src/app/Constants.js", (__exports, __require) => {
  * The simulation, the renderer and the audio graph all read from here, so
  * balance passes never have to hunt for magic literals across the code base.
  */
-// ---------------------------------------------------------------
 // Presentation
-// ---------------------------------------------------------------
 /** Logical canvas height. */
 const H = 540;
 /** Y coordinate of the walkable ground line. */
@@ -49,9 +47,7 @@ const DAMAGE_SHAKE_MAGNITUDE = 4;
 /** Total jitter time and sampling step, both in milliseconds. */
 const DAMAGE_SHAKE_DURATION = 140;
 const DAMAGE_SHAKE_INTERVAL = 24;
-// ---------------------------------------------------------------
 // Player
-// ---------------------------------------------------------------
 /** Horizontal speeds while walking and while crawling. */
 const WALK_SPEED = 254;
 const CRAWL_SPEED = 112;
@@ -80,9 +76,7 @@ const POINTS_PER_UNUSED_REVIVE = 1000;
 /** How long the crest shield stays raised, and how long it flashes. */
 const SHIELD_DURATION = 1;
 const SHIELD_BLOCK_FLASH = .19;
-// ---------------------------------------------------------------
 // Weapons
-// ---------------------------------------------------------------
 /** Rifle cadence, recoil and bullet speed. */
 const RIFLE_COOLDOWN = .113;
 const RIFLE_RECOIL = .075;
@@ -132,9 +126,7 @@ const ORB_DEPLOY_STAGGER = .27;
 const ORB_DEPLOY_POINTS = [
     [-252, 391], [-157, 330], [-72, 391]
 ];
-// ---------------------------------------------------------------
 // Robots
-// ---------------------------------------------------------------
 /** Bullet speed for regular robots and for armored ones. */
 const ENEMY_BULLET_SPEED = 316;
 const ARMORED_BULLET_SPEED = 343;
@@ -182,9 +174,7 @@ const CLEAR_AWARD_RULES = [
 ];
 /** Minimum camera pan used by the ending set piece. */
 const ENDING_MIN_DURATION = 1.8;
-// ---------------------------------------------------------------
 // Story and UI
-// ---------------------------------------------------------------
 /** Seconds the story title stays on screen before the insert takes over. */
 const STORY_TITLE_HOLD = 3.55;
 /** Seconds of story clock given up before a beat's voice can start mid-way. */
@@ -2146,6 +2136,110 @@ class GameEvents extends EventForwarder {
     __exports.GameEvents = GameEvents;
 })
 
+__define("output/src/app/mods/ModVersions.js", (__exports, __require) => {
+/**
+ * Tiny semantic version helper for mod dependencies.
+ *
+ * Mods are plain scripts, so the loader cannot rely on npm's `semver` package.
+ * This file implements the small, common subset needed by the manifest:
+ *
+ * - `*` or an empty range accepts any version
+ * - exact versions such as `1.2.3`
+ * - comparators: `>`, `>=`, `<`, `<=`, `=`
+ * - caret ranges such as `^1.2.3` (compatible within a major version)
+ * - tilde ranges such as `~1.2.3` (compatible within a minor version)
+ * - space separated comparators are combined with AND, `||` with OR
+ *
+ * Missing version segments are treated as zero, so `1.2` parses as `1.2.0`.
+ */
+const VERSION_PATTERN = /^\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+].*)?\s*$/;
+const ANY_PATTERN = /^(\*|x|X|latest)$/;
+/** Parse a version string, or return null when it is not numeric. */
+function parseVersion(text) {
+    if (!text)
+        return null;
+    const match = VERSION_PATTERN.exec(text);
+    if (!match)
+        return null;
+    return {
+        major: Number(match[1]),
+        minor: Number(match[2] ?? 0),
+        patch: Number(match[3] ?? 0)
+    };
+}
+/** Compare two parsed versions: negative, zero or positive. */
+function compareVersions(a, b) {
+    return a.major - b.major || a.minor - b.minor || a.patch - b.patch;
+}
+function atLeast(version, bound) {
+    return compareVersions(version, bound) >= 0;
+}
+function below(version, bound) {
+    return compareVersions(version, bound) < 0;
+}
+function majorOnly(text) {
+    return /^\s*v?\d+\s*$/.test(text);
+}
+/** Test one comparator token, such as `^1.2.3` or `>=2.0.0`. */
+function matchesToken(version, token) {
+    const text = token.trim();
+    if (!text || ANY_PATTERN.test(text))
+        return true;
+    const match = /^(>=|<=|>|<|=|\^|~)?\s*(.+)$/.exec(text);
+    if (!match)
+        return false;
+    const operator = match[1] ?? '=';
+    const raw = match[2].trim();
+    if (ANY_PATTERN.test(raw))
+        return true;
+    const target = parseVersion(raw);
+    if (!target)
+        return false;
+    switch (operator) {
+        case '>':
+            return compareVersions(version, target) > 0;
+        case '>=':
+            return atLeast(version, target);
+        case '<':
+            return below(version, target);
+        case '<=':
+            return compareVersions(version, target) <= 0;
+        case '^': {
+            const upper = target.major > 0
+                ? { major: target.major + 1, minor: 0, patch: 0 }
+                : target.minor > 0
+                    ? { major: 0, minor: target.minor + 1, patch: 0 }
+                    : { major: 0, minor: 0, patch: target.patch + 1 };
+            return atLeast(version, target) && below(version, upper);
+        }
+        case '~': {
+            const upper = majorOnly(raw)
+                ? { major: target.major + 1, minor: 0, patch: 0 }
+                : { major: target.major, minor: target.minor + 1, patch: 0 };
+            return atLeast(version, target) && below(version, upper);
+        }
+        default:
+            return compareVersions(version, target) === 0;
+    }
+}
+/** True when `version` falls inside `range`; an empty range accepts anything. */
+function satisfies(version, range) {
+    const text = (range ?? '').trim();
+    if (!text || ANY_PATTERN.test(text))
+        return true;
+    const parsed = parseVersion(version);
+    if (!parsed)
+        return false;
+    return text.split('||').some(group => {
+        const normalized = group.replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').trim();
+        return normalized.split(/\s+/).filter(Boolean).every(token => matchesToken(parsed, token));
+    });
+}
+    __exports.parseVersion = parseVersion;
+    __exports.compareVersions = compareVersions;
+    __exports.satisfies = satisfies;
+})
+
 __define("output/src/app/world/LevelCatalog.js", (__exports, __require) => {
 /**
  * The active level pack.
@@ -3678,6 +3772,7 @@ class SoundContext {
 
 __define("output/src/app/mods/ModHost.js", (__exports, __require) => {
 const { GROUND, H, MAX_SHIELD } = __require("output/src/app/Constants.js");
+const { satisfies } = __require("output/src/app/mods/ModVersions.js");
 const { bound } = __require("output/lib/game2d/math.js");
 const { LevelCatalog } = __require("output/src/app/world/LevelCatalog.js");
 const LibMath = __require("output/lib/game2d/math.js");
@@ -3795,6 +3890,58 @@ class ModHost {
         return this.entries
             .map(entry => `${entry.entry.id}@${entry.entry.version ?? '0'}`)
             .sort();
+    }
+    /** Requirements declared by one manifest entry, already normalized. */
+    dependenciesOf(entry) {
+        const required = entry.required;
+        if (!Array.isArray(required))
+            return [];
+        const result = [];
+        for (const item of required) {
+            if (typeof item === 'string') {
+                const at = item.lastIndexOf('@');
+                const id = (at > 0 ? item.slice(0, at) : item).trim();
+                const version = at > 0 ? item.slice(at + 1).trim() : '';
+                if (id)
+                    result.push(version ? { id, version } : { id });
+                continue;
+            }
+            if (!item || typeof item.id !== 'string' || !item.id.trim())
+                continue;
+            const version = typeof item.version === 'string' ? item.version.trim() : '';
+            result.push(version ? { id: item.id.trim(), version } : { id: item.id.trim() });
+        }
+        return result;
+    }
+    /** Whether one version string satisfies an optional range. */
+    versionMatches(version, range) {
+        return range ? satisfies(version, range) : true;
+    }
+    /** Requirements of one entry together with their current state. */
+    requirementStatus(entry) {
+        return this.dependenciesOf(entry).map(requirement => {
+            const advertised = this.available.find(item => item.id === requirement.id);
+            const loaded = this.entries.find(item => item.entry.id === requirement.id);
+            const available = !!advertised && this.versionMatches(advertised.version, requirement.version);
+            const satisfied = !!loaded && this.versionMatches(loaded.entry.version, requirement.version);
+            return {
+                id: requirement.id,
+                name: advertised?.name ?? requirement.id,
+                version: requirement.version,
+                present: !!advertised,
+                active: !!loaded,
+                activeVersion: loaded?.entry.version,
+                available,
+                satisfied
+            };
+        });
+    }
+    /** Active mods that still require this id and would block unloading it. */
+    dependentsOf(id) {
+        return this.entries
+            .map(entry => entry.entry)
+            .filter(entry => entry.id !== id &&
+            this.dependenciesOf(entry).some(requirement => requirement.id === id));
     }
     canLoad() {
         return typeof document !== 'undefined';
@@ -4150,13 +4297,49 @@ class ModHost {
         if (this.isActive(id))
             return;
         try {
-            const url = new URL(entry.entry, this.base ?? location.href).href;
-            this.entries.push(await this.instantiate(entry, url));
-            console.info(`[mod] loaded ${entry.name ?? entry.id}`);
+            await this.loadWithDependencies(entry, []);
         }
         catch (error) {
             this.report(entry, error);
         }
+    }
+    /**
+     * Load one entry after every mod it requires.
+     *
+     * Requirements are resolved recursively and validated against the
+     * versions advertised by the manifest. A missing or mismatched dependency
+     * rejects the request as a whole, so a mod never runs with half of its
+     * requirements satisfied. Mods without `required` keep the old behavior.
+     */
+    async loadWithDependencies(entry, stack) {
+        if (this.isActive(entry.id))
+            return;
+        const chain = [...stack, entry.id];
+        if (stack.includes(entry.id)) {
+            throw new Error(`MOD 依赖出现循环：${chain.join(' → ')}`);
+        }
+        for (const requirement of this.dependenciesOf(entry)) {
+            const dependency = this.available.find(item => item.id === requirement.id);
+            const range = requirement.version ? `（要求 ${requirement.version}）` : '';
+            if (!dependency) {
+                throw new Error(`缺少依赖 MOD ${requirement.id}${range}`);
+            }
+            if (!this.versionMatches(dependency.version, requirement.version)) {
+                throw new Error(`依赖 MOD ${dependency.name ?? dependency.id} 版本 ${dependency.version ?? '未知'} 不满足 ${requirement.version}`);
+            }
+            const loaded = this.entries.find(item => item.entry.id === requirement.id);
+            if (loaded && !this.versionMatches(loaded.entry.version, requirement.version)) {
+                throw new Error(`已加载的依赖 MOD ${dependency.name ?? dependency.id} 版本 ${loaded.entry.version ?? '未知'} 不满足 ${requirement.version}`);
+            }
+            await this.loadWithDependencies(dependency, chain);
+        }
+        await this.activate(entry);
+    }
+    /** Inject one entry's script and keep the resulting mod record. */
+    async activate(entry) {
+        const url = new URL(entry.entry, this.base ?? location.href).href;
+        this.entries.push(await this.instantiate(entry, url));
+        console.info(`[mod] loaded ${entry.name ?? entry.id}`);
     }
     /** Load one classic mod script and turn it into a live mod entry. */
     async instantiate(entry, url) {
@@ -4210,6 +4393,12 @@ class ModHost {
         const index = this.entries.findIndex(entry => entry.entry.id === id);
         if (index < 0)
             return false;
+        const dependents = this.dependentsOf(id);
+        if (dependents.length) {
+            const names = dependents.map(entry => entry.name ?? entry.id).join('、');
+            console.warn(`[mod] 无法卸载 ${id}：仍被 ${names} 依赖`);
+            return false;
+        }
         const [entry] = this.entries.splice(index, 1);
         for (const subscription of entry.subscriptions)
             subscription.dispose();
@@ -4455,13 +4644,17 @@ class ManualTransport {
             return;
         this.channel.send(JSON.stringify(message));
     }
-    /** Manual rooms carry one guest, so rejecting it closes the room. */
+    /**
+     * Manual rooms carry one guest, so dropping it ends the channel but not
+     * the host's room state: the host stays on the room screen and can open a
+     * fresh invite, while only the rejected guest closes its own side.
+     */
     closePeer(_id) {
-        this.close();
+        this.releaseChannel();
+        this.setStatus('closed', '同伴已断开');
     }
-    /** Close the channel and the peer connection. */
-    close() {
-        this.send({ t: 'bye' });
+    /** Detach and close the current channel without touching the host role. */
+    releaseChannel() {
         if (this.channel) {
             // Detach first: a local close must not look like the peer leaving.
             this.channel.onopen = null;
@@ -4473,6 +4666,11 @@ class ManualTransport {
         this.connection?.close();
         this.channel = null;
         this.connection = null;
+    }
+    /** Close the channel and the peer connection. */
+    close() {
+        this.send({ t: 'bye' });
+        this.releaseChannel();
         this.role = '';
         this.setStatus('idle');
     }
@@ -4690,7 +4888,7 @@ const PEER_DAMPING = 14;
 /** A remote that stops reporting is dropped after this many seconds. */
 const PEER_TIMEOUT = 6;
 /** Shown when the two sides did not load the same mods. */
-const MOD_MISMATCH = 'MOD 不一致 · 双方需要加载相同的 MOD';
+const MOD_MISMATCH = 'MOD 不一致，双方需要加载相同的 MOD';
 /**
  * Shared world link: a small server-client pair over one data channel.
  *
@@ -5058,6 +5256,8 @@ class NetLink {
                 if (!this.sameMods(message.mods ?? [])) {
                     this.rejection = MOD_MISMATCH;
                     if (this.isHost) {
+                        // Reject this guest only. The room stays open on the
+                        // host side; the guest closes its own connection.
                         this.transport.send({ t: 'reject', reason: 'mods' }, { to: from });
                         this.rejected.add(from);
                         this.transport.closePeer(from);
@@ -5068,6 +5268,7 @@ class NetLink {
                     game.director.notice(MOD_MISMATCH, 6);
                     break;
                 }
+                this.rejected.delete(from);
                 if (!this.isHost)
                     break;
                 // The host starts the room once the guest's signature matches.
@@ -10743,7 +10944,7 @@ class ModScreen {
             this.hint.textContent = '游戏已开始 · MOD 已锁定，结束本局并回到标题后才能重新选择。';
         }
         else {
-            this.hint.textContent = '带「默认开启」标记的 MOD 会自动加载 · 开始游戏或联机后不能修改 · 联机双方必须加载相同的 MOD。';
+            this.hint.textContent = '带「默认开启」标记的 MOD 会自动加载 · 有依赖的 MOD 会先自动加载依赖 · 开始游戏或联机后不能修改 · 联机双方必须加载相同的 MOD。';
         }
         this.list.replaceChildren(...this.mods.manifest.map(entry => this.buildRow(entry, locked)));
         if (!this.mods.manifest.length) {
@@ -10764,18 +10965,63 @@ class ModScreen {
         text.append(title);
         if (entry.description)
             text.append(this.node('small', 'mod-description', entry.description));
+        const statuses = this.mods.requirementStatus(entry);
+        const requirements = this.buildRequirements(statuses);
+        if (requirements)
+            text.append(requirements);
         const active = this.mods.isActive(entry.id);
+        const dependents = active ? this.mods.dependentsOf(entry.id) : [];
+        if (dependents.length) {
+            const names = dependents.map(item => item.name ?? item.id).join('、');
+            text.append(this.node('small', 'mod-dependents', `被依赖：${names}`));
+        }
         const failure = this.mods.rejected.find(item => item.entry.id === entry.id);
         if (!active && failure?.error) {
             text.append(this.node('small', 'mod-error', `加载失败：${failure.error}`));
         }
-        const label = active ? (locked ? '已加载' : '取消') : '加载';
+        const missing = statuses.filter(item => !item.available);
+        const missingNames = missing
+            .map(item => `${item.name}${item.version ? ` ${item.version}` : ''}`)
+            .join('、');
+        if (!active && missing.length) {
+            text.append(this.node('small', 'mod-error', `缺少可用的依赖：${missingNames}`));
+        }
+        const blocked = dependents.length > 0;
+        const label = active ? (locked ? '已加载' : blocked ? '被依赖' : '取消') : '加载';
         const button = this.button(label, () => void this.toggleEntry(entry));
         button.classList.add('mod-toggle-entry');
         button.classList.toggle('active', active);
-        button.disabled = locked || this.busy || !this.mods.supported;
+        button.disabled = locked || this.busy || !this.mods.supported || blocked
+            || (!active && missing.length > 0);
+        if (!active && missing.length) {
+            button.title = `缺少可用的依赖：${missingNames}`;
+        }
+        else if (blocked) {
+            button.title = `需要先取消依赖它的 MOD：${dependents.map(item => item.name ?? item.id).join('、')}`;
+        }
         row.append(text, button);
         return row;
+    }
+    /** Render the optional `required` list of one entry. */
+    buildRequirements(statuses) {
+        if (!statuses.length)
+            return null;
+        const line = this.node('small', 'mod-requires');
+        line.append(this.node('span', 'mod-requires-label', '前置模组：'));
+        statuses.forEach((status, index) => {
+            if (index)
+                line.append(document.createTextNode('、'));
+            const text = `${status.name}${status.version ? ` ${status.version}` : ''}`;
+            const item = this.node('span', 'mod-require', text);
+            item.classList.toggle('satisfied', status.satisfied);
+            item.classList.toggle('missing', !status.present || !status.available);
+            item.classList.toggle('pending', status.available && !status.satisfied);
+            if (status.active && !status.satisfied) {
+                item.title = `已加载版本 ${status.activeVersion ?? '未知'}，不满足 ${status.version ?? '要求'}`;
+            }
+            line.append(item);
+        });
+        return line;
     }
     async toggleEntry(entry) {
         if (this.mods.locked || this.busy)
@@ -10835,6 +11081,13 @@ class ModScreen {
             '.mod-version{margin-left:8px;padding:0 5px;border:1px solid #3f3f3f;color:#8c8c8c;font-size:11px;font-weight:400}',
             '.mod-default{margin-left:8px;padding:0 5px;border:1px solid #6b6b6b;color:#f2f2f2;font-size:11px;font-weight:400}',
             '.mod-description{color:#8c8c8c;font-size:11px}',
+            '.mod-requires{color:#8c8c8c;font-size:11px}',
+            '.mod-requires-label{color:#bdbdbd}',
+            '.mod-require{padding:0 4px;border:1px solid #3f3f3f}',
+            '.mod-require.satisfied{color:#9fe3c8;border-color:#3f6f5f}',
+            '.mod-require.pending{color:#f0cf8a;border-color:#7a6335}',
+            '.mod-require.missing{color:#ff9c85;border-color:#7a4235}',
+            '.mod-dependents{color:#8fa8c8;font-size:11px}',
             '.mod-error{color:#ff9c85;font-size:11px}',
             '.mod-note{margin:6px 0 0;color:#8c8c8c;font-size:12px}',
             '.mod-screen .mod-btn{padding:7px 14px;background:#141414;border:1px solid #4a4a4a;color:#e6e6e6;font:13px/1.4 inherit;cursor:pointer}',
@@ -10923,8 +11176,13 @@ class NetScreen {
             this.status.dataset.state = state;
             this.toggle.dataset.live = String(state === 'open');
             this.toggle.textContent = state === 'open' ? '联机 · 已连接' : '联机';
-            if (state === 'closed' && this.net.rejection)
+            if ((state === 'closed' || state === 'idle') && this.net.rejection) {
                 this.hint.textContent = this.net.rejection;
+            }
+            if (state === 'idle' && this.net.rejection && this.role === 'guest') {
+                // Only the guest leaves the lobby; the host keeps its room open.
+                setTimeout(() => this.close(), 900);
+            }
             if (state !== 'open')
                 return;
             this.hint.textContent = '连接成功，正在返回游戏。';

@@ -9,7 +9,7 @@ const PEER_DAMPING = 14;
 /** A remote that stops reporting is dropped after this many seconds. */
 const PEER_TIMEOUT = 6;
 /** Shown when the two sides did not load the same mods. */
-const MOD_MISMATCH = 'MOD 不一致 · 双方需要加载相同的 MOD';
+const MOD_MISMATCH = 'MOD 不一致，双方需要加载相同的 MOD';
 /**
  * Shared world link: a small server-client pair over one data channel.
  *
@@ -377,6 +377,8 @@ export class NetLink {
                 if (!this.sameMods(message.mods ?? [])) {
                     this.rejection = MOD_MISMATCH;
                     if (this.isHost) {
+                        // Reject this guest only. The room stays open on the
+                        // host side; the guest closes its own connection.
                         this.transport.send({ t: 'reject', reason: 'mods' }, { to: from });
                         this.rejected.add(from);
                         this.transport.closePeer(from);
@@ -387,6 +389,7 @@ export class NetLink {
                     game.director.notice(MOD_MISMATCH, 6);
                     break;
                 }
+                this.rejected.delete(from);
                 if (!this.isHost)
                     break;
                 // The host starts the room once the guest's signature matches.

@@ -69,8 +69,13 @@ export class NetScreen {
             this.status.dataset.state = state;
             this.toggle.dataset.live = String(state === 'open');
             this.toggle.textContent = state === 'open' ? '联机 · 已连接' : '联机';
-            if (state === 'closed' && this.net.rejection)
+            if ((state === 'closed' || state === 'idle') && this.net.rejection) {
                 this.hint.textContent = this.net.rejection;
+            }
+            if (state === 'idle' && this.net.rejection && this.role === 'guest') {
+                // Only the guest leaves the lobby; the host keeps its room open.
+                setTimeout(() => this.close(), 900);
+            }
             if (state !== 'open')
                 return;
             this.hint.textContent = '连接成功，正在返回游戏。';

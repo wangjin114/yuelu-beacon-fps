@@ -133,13 +133,17 @@ export class ManualTransport {
             return;
         this.channel.send(JSON.stringify(message));
     }
-    /** Manual rooms carry one guest, so rejecting it closes the room. */
+    /**
+     * Manual rooms carry one guest, so dropping it ends the channel but not
+     * the host's room state: the host stays on the room screen and can open a
+     * fresh invite, while only the rejected guest closes its own side.
+     */
     closePeer(_id) {
-        this.close();
+        this.releaseChannel();
+        this.setStatus('closed', '同伴已断开');
     }
-    /** Close the channel and the peer connection. */
-    close() {
-        this.send({ t: 'bye' });
+    /** Detach and close the current channel without touching the host role. */
+    releaseChannel() {
         if (this.channel) {
             // Detach first: a local close must not look like the peer leaving.
             this.channel.onopen = null;
@@ -151,6 +155,11 @@ export class ManualTransport {
         this.connection?.close();
         this.channel = null;
         this.connection = null;
+    }
+    /** Close the channel and the peer connection. */
+    close() {
+        this.send({ t: 'bye' });
+        this.releaseChannel();
         this.role = '';
         this.setStatus('idle');
     }
