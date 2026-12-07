@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>岳麓信标 · 解放湖大（第一人称版·使命召唤风）</title>
+    <style>
+<!--__INLINE_STYLES__-->
+    </style>
+  </head>
+  <body>
+    <audio id="soundtrack" preload="none" loop></audio>
+    <audio id="story-voice" preload="none"></audio>
+    <input id="audio-file" type="file" accept="audio/*" hidden />
+
+    <div class="tactical-shell">
+      <header class="masthead">
+        <div class="brand">
+          <span class="brand-diamond"></span>
+          <span>岳麓信标 // CALL OF YUELU 3D FPS</span>
+        </div>
+        <div class="campuses">
+          <span>
+            <img id="csu-emblem" class="emblem-icon" alt="中南大学" />
+            中南前锋
+          </span>
+          <span>
+            <img id="hnu-emblem" class="emblem-icon" alt="湖南大学" />
+            湖大防区
+          </span>
+        </div>
+        <div class="actions">
+          <button id="music-style-btn" type="button">配乐：爽爽的中南</button>
+          <button id="music-upload-btn" type="button">自选音频</button>
+          <button id="contrast-btn" type="button">高对比度</button>
+          <button id="mute-btn" type="button">静音</button>
+          <button id="pause-btn" type="button">暂停 [Esc]</button>
+        </div>
+      </header>
+
+      <main id="viewport" class="viewport">
+        <canvas id="game-canvas"></canvas>
+        <div id="low-shield-fx" class="fx-layer"></div>
+        <div id="shield-active-fx" class="fx-layer"></div>
+        <div id="slow-active-fx" class="fx-layer"></div>
+
+        <section id="hud" class="hud" hidden>
+          <div class="hud-top">
+            <div id="compass-strip" class="compass-strip">N · · · NE · · · E · · · SE · · · S</div>
+            <div class="objective-row">
+              <span id="stage-label">01 · 岳麓山道</span>
+              <span id="objective-tag" class="objective-tag">◆ 目标信标 · 258m</span>
+              <progress id="stage-progress" class="stage-progress" value="0" max="100"></progress>
+              <span id="score-hud">SCORE 0</span>
+            </div>
+
+            <div id="boss-hud" class="boss-hud" hidden>
+              <div class="boss-hud-header">
+                <span id="boss-name">履带破门机</span>
+                <span id="boss-state" class="boss-hud-state">重甲闭合</span>
+              </div>
+              <div class="boss-hp-track">
+                <div id="boss-hp-fill" class="boss-hp-fill" style="width: 100%"></div>
+              </div>
+            </div>
+
+            <div id="lock-warning" class="lock-warning" hidden>⚠ 敌方红外激光锁定 · 立即机动转移位置</div>
+            <div id="radio-banner" class="radio-banner" hidden></div>
+          </div>
+
+          <div id="world-hit-layer" class="world-hit-layer"></div>
+
+          <div class="reticle-center">
+            <div id="crosshair" class="crosshair">
+              <span class="ch-line ch-top"></span>
+              <span class="ch-line ch-bottom"></span>
+              <span class="ch-line ch-left"></span>
+              <span class="ch-line ch-right"></span>
+            </div>
+            <div id="hitmarker" class="hitmarker"></div>
+            <div id="damage-arc" class="damage-arc"></div>
+            <div id="score-feed" class="score-feed"></div>
+          </div>
+
+          <div class="hud-bottom">
+            <div class="hud-box">
+              <div class="shield-row">
+                <span>战术护盾</span>
+                <div id="shield-bars" class="shield-bars">
+                  <i></i><i></i><i></i><i></i>
+                </div>
+              </div>
+              <div class="tactical-meta">
+                <span>备用复活 <b id="lives-count">4</b></span>
+                <span>战术近战 <b id="knife-state">[V] 就绪</b></span>
+              </div>
+              <div id="buff-pills" class="buff-pills"></div>
+            </div>
+
+            <div class="hud-box hud-box-right">
+              <div id="weapon-title" class="weapon-title">QBZ-191 制式突击步枪</div>
+              <div class="ammo-readout">
+                <span id="ammo-mag" class="ammo-mag">30</span>
+                <span class="ammo-sep">/</span>
+                <span id="ammo-reserve" class="ammo-reserve">32</span>
+              </div>
+              <div class="slot-strip">
+                <span id="slot-1" class="active">[1] 突击步枪</span>
+                <span id="slot-2">[2] 战术匕首</span>
+                <span id="slot-3">[3] 特殊武器</span>
+                <span id="slot-4">[4] 火箭筒</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="intro" class="intro-layer" hidden>
+          <canvas id="story-canvas" width="960" height="540"></canvas>
+          <video id="story-film" muted playsinline hidden></video>
+          <div class="intro-scrim"></div>
+          <div class="intro-header">
+            <span id="dossier-kicker" class="dossier-kicker">OP-YUELU // 01 · 18:42 CST</span>
+            <h2 id="intro-title">中南告急</h2>
+            <div id="intro-location" class="intro-location">中南大学 · 校本部校门</div>
+          </div>
+          <div class="intro-footer">
+            <div class="comms-box">
+              <span id="comms-speaker" class="comms-speaker">指挥部</span>
+              <p id="comms-caption" class="comms-caption"></p>
+            </div>
+            <button id="skip-btn" type="button">跳过简报 [Space / Esc]</button>
+          </div>
+        </section>
+
+        <section id="overlay" class="overlay-layer">
+          <div class="menu-card">
+            <div id="menu-overline" class="menu-overline">TACTICAL CAMPAIGN // 岳麓山 — 湘江停火塔</div>
+            <h1 id="menu-title">岳麓信标</h1>
+            <p id="menu-desc" class="menu-desc">
+              电台里反复播放着停顿一模一样的开战广播。切入第一人称现代战术视角，穿越岳麓山道、夜班检修厂、山脊控制站与湘江双层浮桥，查明两份停火回执的真相并重启停火塔。
+            </p>
+            <div id="menu-score" class="score-line" hidden></div>
+            <div id="menu-award" class="score-line" hidden></div>
+            <div id="menu-revive" class="score-line" hidden></div>
+
+            <div class="menu-buttons">
+              <button id="primary-btn" class="btn-primary" type="button">开始行动</button>
+              <button id="secondary-btn" type="button" hidden>重开本关</button>
+              <button id="tertiary-btn" type="button" hidden>返回标题</button>
+            </div>
+
+            <div class="sens-row">
+              <label for="sens-slider">鼠标瞄准灵敏度</label>
+              <input id="sens-slider" type="range" min="0.3" max="2.5" step="0.1" value="1.0" />
+              <span id="sens-val">1.0x</span>
+            </div>
+
+            <details id="run-review" class="aar-details" hidden>
+              <summary>展开行动复盘（AAR）</summary>
+              <ul id="run-review-list"></ul>
+            </details>
+
+            <div class="keybind-grid">
+              <div><kbd>WASD</kbd> 移动 / <kbd>Shift</kbd> 战术冲刺</div>
+              <div><kbd>Space</kbd> 跳跃跨沟与躲避贴地波</div>
+              <div><kbd>C</kbd> 切换下蹲 / <kbd>Ctrl</kbd> 冲刺滑铲</div>
+              <div><kbd>左键</kbd> 开火·连斩 / <kbd>右键</kbd> 开镜·重刺</div>
+              <div><kbd>1 2 3 4 Q</kbd> 切枪·副武器匕首 / <kbd>R</kbd> 换弹</div>
+              <div><kbd>V / E</kbd> 快刀 / <kbd>F</kbd> 防暴盾 / <kbd>T</kbd> 检视</div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer-bar">
+        <span id="sound-status">配乐：《爽爽的中南》动态混音</span>
+        <span>桌面键鼠专属 · 点击画面锁定鼠标 · 右键全息开镜瞄准红眼/暴露核心触发暴击</span>
+      </footer>
+    </div>
+
+<!--__ASSETS_PAYLOAD__-->
+    <script>
+<!--__INLINE_SCRIPT__-->
+    </script>
+  </body>
+</html>
