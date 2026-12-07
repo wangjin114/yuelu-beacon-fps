@@ -1,0 +1,21 @@
+{
+  "name": "yuelu-beacon",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Modular TypeScript rebuild of the Yuelu Beacon side-scrolling game.",
+  "scripts": {
+    "build": "npx tsc && node tools/bundle.mjs",
+    "bundle": "node tools/bundle.mjs",
+    "watch": "tsc --watch",
+    "assets": "python tools/convert_assets.py",
+    "serve": "python -m http.server 8000",
+    "smoke": "node tools/smoke_test.mjs",
+    "vendor": "node tools/vendor_peer.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.7.2",
+    "peerjs": "^1.5.5"
+  }
+}
