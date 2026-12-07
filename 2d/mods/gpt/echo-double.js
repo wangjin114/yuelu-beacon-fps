@@ -3,11 +3,15 @@
 
     const id = 'echo-double'
     const name = '回声分身'
-    const version = '1.0.0'
+    const version = '1.1.0'
     const duration = 5
     const poseInterval = 1 / 30
     const shotInterval = .24
     const lureRange = 430
+    const ghostChannel = 'echo-double/ghost'
+    const chargeChannel = 'echo-double/charge'
+    const ghostInterval = .10
+    const poseFields = ['yaw', 'targetFace', 'prone', 'gait', 'cycle', 'air', 'falling', 'landing', 'shield']
     const violet = '#e4b9ff'
     const ink = '#211731'
     const keys = ['E', 'G', 'X', 'C', 'V', 'B', 'N', 'H', 'J']
@@ -29,15 +33,16 @@
         let charged = false
         let replay = null
         let detachRun = null
+        let detachNet = null
         let removeLure = null
         let button = null
-
-        function solo() {
-            return !context.net.connected && context.net.role !== 'host' && context.net.role !== 'guest'
-        }
+        let section = -1
+        let shareClock = 0
+        let peerAttack = null
+        const ghosts = new Map()
 
         function canPlay() {
-            return solo() && game.mode === 'playing' && !game.player.dead
+            return game.mode === 'playing' && !game.player.dead
         }
 
         function shortcut() {
@@ -98,7 +103,7 @@
             if (!canPlay() || player !== game.player) return
             const last = shots.at(-1)
             if (last && clock - last.at < shotInterval) return
-            const shot = game.shots.at(-1)
+            const shot = (game.mirroring ? game.pendingShots : game.shots).at(-1)
             if (!shot || shot.hostile) return
             const angle = player.fireAngle
             const dx = Math.cos(angle)
@@ -110,14 +115,20 @@
         }
 
         function enableLure() {
+            if (removeLure || game.mirroring) return
             const nearest = game.nearestTarget
             const pick = game.pickTarget
             const echoTarget = (fromX, actual, range, advantage) => {
-                if (!replay || !canPlay()) return actual
-                const ghost = replay.target
-                const distance = Math.abs(ghost.x - fromX)
-                return distance <= Math.min(range, lureRange) && distance <= Math.abs(actual.x - fromX) + advantage
-                    ? ghost : actual
+                if (game.mode !== 'playing') return actual
+                let target = actual
+                let nearestDistance = Math.min(range, lureRange, Math.abs(actual.x - fromX) + advantage)
+                for (const { target: ghost } of [...ghosts.values(), ...(replay ? [replay] : [])]) {
+                    const distance = Math.abs(ghost.x - fromX)
+                    if (distance > nearestDistance) continue
+                    target = ghost
+                    nearestDistance = distance
+                }
+                return target
             }
             function nearestWithEcho(fromX) {
                 return echoTarget(fromX, nearest.call(this, fromX), Infinity, 0)
@@ -148,6 +159,7 @@
             }
             moveEcho()
             enableLure()
+            sendGhost()
             context.spawnBurst(replay.target.x, replay.target.y - 24, violet, 14)
             syncButton()
             return true
@@ -170,8 +182,93 @@
 
         function endReplay(burst = false) {
             if (burst && replay) context.spawnBurst(replay.target.x, replay.target.y - 22, violet, 10)
+            const wasPlaying = Boolean(replay)
             replay = null
-            removeLure?.()
+            if (wasPlaying) sendGhost()
+            if (!ghosts.size) removeLure?.()
+        }
+
+        function sendGhost() {
+            if (!context.net.connected) return
+            const frame = replay && {
+                x: replay.target.x, y: replay.target.y, prone: replay.target.prone,
+                elapsed: replay.elapsed, pose: replay.pose
+            }
+            context.net.send(ghostChannel, { owner: game.net.id, level: game.levelIndex, frame })
+            shareClock = 0
+        }
+
+        function receiveGhost(payload) {
+            const { owner, level, frame } = payload ?? {}
+            if (!context.net.connected || owner === game.net.id || typeof owner !== 'string' || level !== game.levelIndex) return
+            if (frame === null) {
+                ghosts.delete(owner)
+                if (!replay && !ghosts.size) removeLure?.()
+                return
+            }
+            if (!frame || ![frame.x, frame.y, frame.elapsed].every(Number.isFinite) ||
+                frame.x < -40 || frame.x > game.level.end + 40 || Math.abs(frame.y) > 4096 ||
+                frame.elapsed < 0 || frame.elapsed > duration || !poseFields.every(key => Number.isFinite(frame.pose?.[key]))) return
+            const target = { id: `${id}:${owner}`, x: frame.x, y: frame.y, prone: Boolean(frame.prone), proneTime: 0, dead: false }
+            const pose = Object.fromEntries(poseFields.map(key => [key, frame.pose[key]]))
+            ghosts.set(owner, { target, pose, elapsed: frame.elapsed, age: 0 })
+            enableLure()
+        }
+
+        function bindNetwork() {
+            if (detachNet || typeof game.net.receive !== 'function') return
+            const net = game.net
+            const receive = net.receive
+            const drainFire = game.drainFire
+            const spawnPeerShot = game.spawnPeerShot
+            function drainEchoRounds() {
+                const echoes = this.pendingShots.map(shot => Boolean(shot.echoDouble))
+                const command = drainFire.call(this)
+                for (const [index, spec] of command.shots.entries()) {
+                    if (echoes[index]) spec.echoDouble = true
+                }
+                return command
+            }
+            function spawnEchoRound(spec) {
+                const result = spawnPeerShot.call(this, spec)
+                if (spec.echoDouble && spec.weapon === 'pulse' && !spec.rocket) {
+                    const pulse = this.shots.at(-1)
+                    pulse.echoDouble = true
+                    pulse.echoOwner = peerAttack?.owner
+                }
+                return result
+            }
+            function receiveEcho(message, from) {
+                if (!this.isHost) return receive.call(this, message, from)
+                const owner = this.fromIds.get(from)
+                if (message.t === 'mod' && (message.channel === chargeChannel ||
+                    message.channel === ghostChannel && (!owner || owner !== message.data?.owner))) return
+                if (message.t === 'player' && owner && message.p?.id === owner && message.p.dead) {
+                    ghosts.delete(owner)
+                    game.shots = game.shots.filter(shot => shot.echoOwner !== owner)
+                }
+                if (message.t !== 'fire') return receive.call(this, message, from)
+                const index = message.f?.bladeEnemy
+                const enemy = index >= 0 && game.enemies.find(item => item.id === index && !item.destroyed &&
+                    (item.type === 'walker' || item.type === 'drone'))
+                peerAttack = { owner }
+                try {
+                    const result = receive.call(this, message, from)
+                    if (enemy && enemy.destroyed && owner) context.net.send(chargeChannel, { owner, level: game.levelIndex })
+                    return result
+                } finally {
+                    peerAttack = null
+                }
+            }
+            net.receive = receiveEcho
+            game.drainFire = drainEchoRounds
+            game.spawnPeerShot = spawnEchoRound
+            detachNet = () => {
+                if (net.receive === receiveEcho) net.receive = receive
+                if (game.drainFire === drainEchoRounds) game.drainFire = drainFire
+                if (game.spawnPeerShot === spawnEchoRound) game.spawnPeerShot = spawnPeerShot
+                detachNet = null
+            }
         }
 
         function tickReplay(delta) {
@@ -182,10 +279,12 @@
                 const { x, y, dx, dy, Bullet, Vector } = replay.shots[replay.shotIndex++]
                 const pulse = new Bullet(x, y, new Vector(dx * 870, dy * 870), .62, false, { weapon: 'pulse' })
                 pulse.echoDouble = true
+                pulse.echoOwner = game.net.id
                 game.fireShot(pulse)
                 context.spawnBurst(x, y, violet, 3)
             }
             if (replay.elapsed >= duration) endReplay(true)
+            else if ((shareClock += delta) >= ghostInterval) sendGhost()
         }
 
         function resetTape() {
@@ -198,12 +297,20 @@
         }
 
         function update(_, delta) {
+            if (!context.net.connected) ghosts.clear()
+            for (const [owner, ghost] of ghosts) {
+                ghost.age += delta
+                if (ghost.age > .45) ghosts.delete(owner)
+            }
+            if (!replay && !ghosts.size) removeLure?.()
             if (!canPlay()) {
-                if (!solo() || game.player.dead) endReplay()
+                if (game.player.dead) endReplay()
                 syncButton()
                 return
             }
             if (player !== game.player) resetTape()
+            if (game.sectionIndex > section) charged = true
+            section = game.sectionIndex
             clock += delta
             capturePose()
             const cutoff = clock - duration
@@ -213,15 +320,14 @@
             syncButton()
         }
 
-        function draw({ ctx, cameraLeft, width, time }) {
-            if (!replay || !canPlay()) return
-            const { target, elapsed, pose } = replay
+        function drawGhost(ctx, time, cameraLeft, width, ghost) {
+            const { target, elapsed, pose } = ghost
             const { x, y } = target
             if (x < cameraLeft - 48 || x > cameraLeft + width + 48) return
             ctx.save()
             ctx.fillStyle = violet
             for (let step = 3; step >= 1; step--) {
-                const trail = replay.frames[replay.frameIndex - step * 3]
+                const trail = ghost.frames?.[ghost.frameIndex - step * 3]
                 if (!trail || Math.abs(trail.x - x) + Math.abs(trail.y - y) < 10) continue
                 ctx.globalAlpha = .46 - step * .10
                 ctx.fillRect(Math.round(trail.x) - 5, Math.round(trail.y) - 26, 10, 25)
@@ -240,13 +346,19 @@
             ctx.restore()
         }
 
+        function draw({ ctx, cameraLeft, width, time }) {
+            if (game.mode !== 'playing') return
+            for (const ghost of ghosts.values()) drawGhost(ctx, time, cameraLeft, width, ghost)
+            if (replay) drawGhost(ctx, time, cameraLeft, width, replay)
+        }
+
         function bindRun() {
             if (detachRun) return
             const blade = game.bladeEnemy
             function bladeWithCharge(enemy) {
                 const wasAlive = !enemy.destroyed
                 const result = blade.call(this, enemy)
-                if (wasAlive && enemy.destroyed && canPlay() && (enemy.type === 'walker' || enemy.type === 'drone')) {
+                if (!peerAttack && wasAlive && enemy.destroyed && canPlay() && (enemy.type === 'walker' || enemy.type === 'drone')) {
                     charged = true
                     syncButton()
                 }
@@ -261,7 +373,8 @@
             })
             const stopDeath = context.on('player:died', () => {
                 resetTape()
-                game.shots = game.shots.filter(shot => !shot.echoDouble)
+                game.shots = game.shots.filter(shot => shot.echoOwner !== game.net.id)
+                game.pendingShots = game.pendingShots.filter(shot => !shot.echoDouble)
                 syncButton()
             })
             detachRun = () => {
@@ -274,12 +387,21 @@
         }
 
         context.addLayer({ id: `${id}-ghost`, stage: 'world', order: 44, draw })
+        context.on('net:message', (_, channel, payload) => {
+            if (channel === ghostChannel) receiveGhost(payload)
+            else if (channel === chargeChannel && game.mirroring && payload?.owner === game.net.id && payload.level === game.levelIndex) {
+                charged = true
+                syncButton()
+            }
+        })
         context.on('mode:change', (_, mode) => {
-            if (mode === 'playing' && solo()) document.addEventListener('keydown', handleKey)
+            if (mode === 'playing') document.addEventListener('keydown', handleKey)
             else document.removeEventListener('keydown', handleKey)
             if (mode === 'title') {
+                ghosts.clear()
                 resetTape()
                 detachRun?.()
+                detachNet?.()
                 button?.remove()
                 button = null
             }
@@ -288,10 +410,12 @@
 
         return {
             levelStart() {
+                ghosts.clear()
                 resetTape()
-                charged = solo()
-                if (charged) bindRun()
-                else detachRun?.()
+                section = game.sectionIndex
+                charged = true
+                bindRun()
+                bindNetwork()
                 syncButton()
             },
             levelClear: () => endReplay(),

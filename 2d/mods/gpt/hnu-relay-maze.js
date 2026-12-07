@@ -1,9 +1,9 @@
-; (function () {
+;(function () {
     'use strict'
 
     const id = 'hnu-relay-maze'
     const name = '第五关 · 湖大旧信号站'
-    const version = '5.0.0'
+    const version = '5.4.6'
     const fifth = 4
     /** How often the host republishes the station state, in seconds. */
     const snapshotRate = 1 / 15
@@ -18,13 +18,25 @@
     /** Modes in which the stock client rebuilds the world from a snapshot. */
     const waitingModes = new Set(['title', 'intro', 'paused', 'lost', 'failed'])
     const mazeLevel = Symbol('hnu-relay-maze level')
+    const windHallLink = Symbol.for('yuelu.wind-hall.fifth')
+    const gateMap = Symbol.for('yuelu.arithmetic-gates.map')
+    const gateStep = Symbol.for('yuelu.arithmetic-gates.step')
     const screenHeight = 540
     const groundRobotRise = 22
-    const mazeWidth = 1900
-    const mazeHeight = 2330
+    const mazeWidth = 2460
+    const mazeHeight = 2770
     const arena = { x: mazeWidth + 420, y: 70, w: 924, h: 452 }
     const arenaFloor = arena.y + arena.h - 20
+    const arenaAmmoX = [arena.x + 85, arena.x + arena.w - 85]
+    const arenaAmmoInterval = 10
+    // Stock supply IDs start at zero, and loose pickups default to -1.
+    const firstArenaAmmoId = -2
+    const supportDroneRate = .75
     const bossHealth = 74
+    const maxBasicSkills = 7
+    const bladeTurnTime = .20
+    const bladeOutboundY = arenaFloor - 20
+    const bladeReturnY = arenaFloor - 48
     const flightOrigin = { x: arena.x + 704, y: arena.y + 175 }
     const flightLimits = { left: arena.x + 130, right: arena.x + arena.w - 112 }
     const arenaSpawn = { x: arena.x + arena.w / 2, y: arena.y + arena.h / 2 + 22 }
@@ -35,79 +47,51 @@
     const clamp = (n, low, high) => Math.max(low, Math.min(high, n))
 
     const bossSkills = [
-        {
-            name: '三发点射', weight: 22, warning: .76, hint: '离开瞄线', attacks: [
-                { at: 0, kind: 'fan', spread: [-.065, 0, .065], speed: 1.16 }
-            ]
-        },
-        {
-            name: '交叉射击', weight: 20, warning: .90, hint: '离开交叉点', attacks: [
-                { at: 0, kind: 'cross', speed: 480 }
-            ]
-        },
-        {
-            name: '全幅扇射', weight: 18, warning: .99, hint: '躲进弹缝', attacks: [
-                { at: 0, kind: 'fan', spread: [-.42, -.28, -.14, 0, .14, .28, .42], speed: 1.21 }
-            ]
-        },
-        {
-            name: '落点锁击', weight: 15, warning: 1.06, hint: '躲进紫色激光之间', attacks: [
-                { at: 0, kind: 'laser', offsets: [-120, 0, 120], width: 34, duration: .34, color: violet }
-            ]
-        },
-        {
-            name: '上下双扫', weight: 13, warning: 1.13, hint: '先趴下，再跳跃', attacks: [
-                { at: 0, kind: 'high', speed: 475 }, { at: .56, kind: 'low', speed: 415 }
-            ]
-        },
-        {
-            name: '过载封锁', weight: 12, warning: 1.30, hint: '先避激光，再躲低射和扇弹', attacks: [
-                { at: 0, kind: 'laser', offsets: [-174, -58, 58, 174], width: 34, duration: .34, color: violet },
-                { at: .56, kind: 'low', speed: 445 },
-                { at: 1.04, kind: 'fan', spread: [-.30, -.15, 0, .15, .30], speed: 1.28 }
-            ]
-        }
+        { name: '三发点射', weight: 22, warning: .76, hint: '离开瞄线', attacks: [
+            { at: 0, kind: 'fan', spread: [-.065, 0, .065], speed: 1.16 }
+        ] },
+        { name: '全幅扇射', weight: 20, warning: .99, hint: '躲进弹缝', attacks: [
+            { at: 0, kind: 'fan', spread: [-.42, -.28, -.14, 0, .14, .28, .42], speed: 1.21 }
+        ] },
+        { name: '回旋刃', weight: 18, warning: .90, hint: '先跳过飞刃，再趴下躲折返', attacks: [
+            { at: 0, kind: 'blade', radius: 12, speed: 540, color: '#ffd28a' }
+        ] },
+        { name: '落点锁击', weight: 15, warning: 1.06, hint: '躲进紫色激光之间', attacks: [
+            { at: 0, kind: 'laser', offsets: [-120, 0, 120], width: 34, duration: .34, color: violet }
+        ] },
+        { name: '上下双扫', weight: 13, warning: 1.13, hint: '先趴下，再跳跃', attacks: [
+            { at: 0, kind: 'high', speed: 475 }, { at: .56, kind: 'low', speed: 415 }
+        ] },
+        { name: '过载封锁', weight: 12, warning: 1.30, hint: '先避激光，再躲低射和扇弹', attacks: [
+            { at: 0, kind: 'laser', offsets: [-174, -58, 58, 174], width: 34, duration: .34, color: violet },
+            { at: .56, kind: 'low', speed: 445 },
+            { at: 1.04, kind: 'fan', spread: [-.30, -.15, 0, .15, .30], speed: 1.28 }
+        ] }
     ]
     const flightSkills = [
-        {
-            name: '掠空连射', weight: 22, warning: .83, hint: '离开斜向瞄线', attacks: [
-                { at: 0, kind: 'fan', spread: [-.06, .06], speed: 1.18 },
-                { at: .34, kind: 'fan', spread: [0], speed: 1.22 }
-            ]
-        },
-        {
-            name: '双翼散射', weight: 20, warning: .94, hint: '从翼弹之间穿过', attacks: [
-                { at: 0, kind: 'wings', speed: 453 }
-            ]
-        },
-        {
-            name: '空中支援', weight: 18, warning: 1.10, hint: '四架无人机来袭', attacks: [
-                { at: 0, kind: 'support' }
-            ]
-        },
-        {
-            name: '斜光封路', weight: 15, warning: 1.09, hint: '避开两轮斜向激光', attacks: [
-                { at: 0, kind: 'laser', offsets: [-132, 0, 132], drift: 68, width: 29, duration: .30, color: '#82dcff' },
-                { at: .56, kind: 'laser', offsets: [-174, -58, 58, 174], drift: -68, width: 29, duration: .30, color: '#82dcff' }
-            ]
-        },
-        {
-            name: '回环弹幕', weight: 13, warning: 1.17, hint: '看准两轮环弹间隙', attacks: [
-                { at: 0, kind: 'ring', count: 8, angle: 0, speed: 372 },
-                { at: .54, kind: 'ring', count: 10, angle: .31, speed: 407 }
-            ]
-        },
-        {
-            name: '天幕过载', weight: 12, warning: 1.31, hint: '先避环弹，跃过电爆，再避翼弹', attacks: [
-                { at: 0, kind: 'ring', count: 12, angle: .13, speed: 410 },
-                { at: .49, kind: 'groundBurst', offsets: [-132, 0, 132], radius: 54, duration: .34, color: '#ffc481' },
-                { at: 1.02, kind: 'wings', speed: 510 }
-            ]
-        }
-    ]
-    const crossOrigins = [
-        { x: arena.x + 24, y: arena.y + 150 },
-        { x: arena.x + arena.w - 24, y: arena.y + 176 }
+        { name: '掠空连射', weight: 22, warning: .83, hint: '离开斜向瞄线', attacks: [
+            { at: 0, kind: 'fan', spread: [-.06, .06], speed: 1.18 },
+            { at: .34, kind: 'fan', spread: [0], speed: 1.22 }
+        ] },
+        { name: '双翼散射', weight: 20, warning: .94, hint: '从翼弹之间穿过', attacks: [
+            { at: 0, kind: 'wings', speed: 453 }
+        ] },
+        { name: '空中支援', weight: 18, warning: 1.10, hint: '四架无人机来袭', attacks: [
+            { at: 0, kind: 'support' }
+        ] },
+        { name: '斜光封路', weight: 15, warning: 1.09, hint: '避开两轮斜向激光', attacks: [
+            { at: 0, kind: 'laser', offsets: [-132, 0, 132], drift: 68, width: 29, duration: .30, color: '#82dcff' },
+            { at: .56, kind: 'laser', offsets: [-174, -58, 58, 174], drift: -68, width: 29, duration: .30, color: '#82dcff' }
+        ] },
+        { name: '回环弹幕', weight: 13, warning: 1.17, hint: '看准两轮环弹间隙', attacks: [
+            { at: 0, kind: 'ring', count: 8, angle: 0, speed: 372 },
+            { at: .54, kind: 'ring', count: 10, angle: .31, speed: 407 }
+        ] },
+        { name: '天幕过载', weight: 12, warning: 1.31, hint: '先避环弹，跃过电爆，再避翼弹', attacks: [
+            { at: 0, kind: 'ring', count: 12, angle: .13, speed: 410 },
+            { at: .49, kind: 'groundBurst', offsets: [-132, 0, 132], radius: 54, duration: .34, color: '#ffc481' },
+            { at: 1.02, kind: 'wings', speed: 510 }
+        ] }
     ]
     const supportOrigins = [
         { x: arena.x + 113, y: arena.y + 96 },
@@ -130,18 +114,37 @@
         return attack.offsets.map(offset => center + offset)
     }
 
-    function bossHazard(attack, target) {
+    function bossHazard(attack, target, enemy) {
+        if (attack.kind === 'blade') {
+            const originX = enemy.x
+            const direction = target.x < originX ? -1 : 1
+            const reach = Math.max(180, Math.abs(target.x - originX) + 135)
+            const turnX = clamp(originX + direction * reach, arena.x + 35, arena.x + arena.w - 35)
+            const travelTime = Math.max(.45, Math.abs(turnX - originX) / attack.speed)
+            return { ...attack, originX, turnX, travelTime, duration: travelTime * 2 + bladeTurnTime }
+        }
         const columns = hazardColumns(attack, target)
         if (attack.kind === 'groundBurst') {
             return { ...attack, centers: columns.map(x => ({ x, y: arenaFloor })) }
         }
         const halfDrift = (attack.drift ?? 0) / 2
-        return {
-            ...attack, lanes: columns.map(x => ({
-                origin: { x: x - halfDrift, y: arena.y + 23 },
-                end: { x: x + halfDrift, y: arenaFloor }
-            }))
+        return { ...attack, lanes: columns.map(x => ({
+            origin: { x: x - halfDrift, y: arena.y + 23 },
+            end: { x: x + halfDrift, y: arenaFloor }
+        })) }
+    }
+
+    function bladePosition(hazard, life = hazard.life) {
+        const { originX, turnX, travelTime, duration } = hazard
+        const elapsed = clamp(duration - life, 0, duration)
+        if (elapsed <= travelTime) {
+            return { x: originX + (turnX - originX) * elapsed / travelTime, y: bladeOutboundY }
         }
+        const turnElapsed = elapsed - travelTime
+        if (turnElapsed <= bladeTurnTime) {
+            return { x: turnX, y: bladeOutboundY + (bladeReturnY - bladeOutboundY) * turnElapsed / bladeTurnTime }
+        }
+        return { x: turnX + (originX - turnX) * (turnElapsed - bladeTurnTime) / travelTime, y: bladeReturnY }
     }
 
     function ray(origin, angle, length) {
@@ -160,35 +163,62 @@
 
     // Each ledge has independent world coordinates. Shafts and gaps connect them.
     const decks = {
-        drain: { left: 14, right: 1886, y: 2300, depth: 30 },
-        intake: { left: 14, right: 438, y: 2200, depth: 34 },
-        trench: { left: 506, right: 1048, y: 2262, depth: 19 },
-        pumps: { left: 1190, right: 1886, y: 2150, depth: 32 },
-        service: { left: 191, right: 775, y: 2000, depth: 26 },
-        flyover: { left: 670, right: 1250, y: 1888, depth: 15 },
-        eastValve: { left: 1370, right: 1878, y: 1916, depth: 33 },
-        sump: { left: 14, right: 425, y: 1760, depth: 36 },
-        beam: { left: 428, right: 535, y: 1707, depth: 16 },
-        junction: { left: 470, right: 1080, y: 1640, depth: 24 },
-        switchgear: { left: 1120, right: 1570, y: 1705, depth: 28 },
-        eastRelay: { left: 1428, right: 1886, y: 1510, depth: 32 },
-        overflow: { left: 14, right: 460, y: 1508, depth: 21 },
+        reservoir:   { left: 14, right: 2446, y: 2740, depth: 30 },
+        pumpIntake:   { left: 60, right: 530, y: 2640, depth: 24 },
+        returnPipe:   { left: 820, right: 1520, y: 2610, depth: 20 },
+        settling:    { left: 305, right: 999, y: 2503, depth: 26 },
+        bypassRamp:  { left: 1240, right: 2120, y: 2450, depth: 23 },
+        drain:       { left: 14, right: 1886, y: 2300, depth: 30 },
+        eastService: { left: 1894, right: 2446, y: 2275, depth: 27 },
+        intake:      { left: 14, right: 438, y: 2200, depth: 34 },
+        trench:      { left: 506, right: 1048, y: 2262, depth: 19 },
+        pumps:       { left: 1190, right: 1886, y: 2150, depth: 32 },
+        eastPump:    { left: 2010, right: 2446, y: 2085, depth: 25 },
+        service:     { left: 191, right: 775, y: 2000, depth: 26 },
+        eastLinkLow: { left: 1720, right: 2180, y: 1997, depth: 20 },
+        flyover:     { left: 670, right: 1250, y: 1888, depth: 15 },
+        eastValve:   { left: 1370, right: 1878, y: 1916, depth: 33 },
+        ductRoom:    { left: 2140, right: 2446, y: 1880, depth: 19 },
+        sump:        { left: 14, right: 425, y: 1760, depth: 36 },
+        beam:        { left: 428, right: 535, y: 1707, depth: 16 },
+        batteryWalk: { left: 1935, right: 2280, y: 1725, depth: 23 },
+        junction:    { left: 470, right: 1080, y: 1640, depth: 24 },
+        switchgear:  { left: 1120, right: 1570, y: 1705, depth: 28 },
+        eastRelay:   { left: 1428, right: 1886, y: 1510, depth: 32 },
+        eastBay:     { left: 2050, right: 2446, y: 1490, depth: 21 },
+        overflow:    { left: 14, right: 460, y: 1508, depth: 21 },
         transformer: { left: 355, right: 780, y: 1405, depth: 30 },
-        gallery: { left: 725, right: 1330, y: 1285, depth: 24 },
-        store: { left: 1380, right: 1886, y: 1210, depth: 23 },
-        conduit: { left: 475, right: 820, y: 1115, depth: 17 },
-        archive: { left: 14, right: 548, y: 1000, depth: 31 },
-        crossbeam: { left: 637, right: 1132, y: 963, depth: 21 },
-        hoist: { left: 1055, right: 1605, y: 850, depth: 21 },
-        westRelay: { left: 14, right: 385, y: 793, depth: 37 },
-        eastRoof: { left: 1480, right: 1886, y: 708, depth: 31 },
-        crane: { left: 1000, right: 1360, y: 622, depth: 15 },
-        antenna: { left: 520, right: 1050, y: 522, depth: 23 },
-        loft: { left: 14, right: 460, y: 452, depth: 32 },
-        crown: { left: 1270, right: 1690, y: 379, depth: 31 }
+        gallery:     { left: 725, right: 1330, y: 1285, depth: 24 },
+        relayRoof:   { left: 2100, right: 2446, y: 1325, depth: 22 },
+        store:       { left: 1380, right: 1886, y: 1210, depth: 23 },
+        conduit:     { left: 475, right: 820, y: 1115, depth: 17 },
+        eastBridge:  { left: 1745, right: 2255, y: 1110, depth: 24 },
+        serviceLanding: { left: 1430, right: 1638, y: 1096, depth: 18, catwalk: true },
+        archive:     { left: 14, right: 548, y: 1000, depth: 31 },
+        hoistReturn: { left: 1310, right: 1668, y: 971, depth: 20, catwalk: true },
+        crossbeam:   { left: 637, right: 1132, y: 963, depth: 21 },
+        antennaHall: { left: 1870, right: 2446, y: 890, depth: 25 },
+        hoist:       { left: 1055, right: 1605, y: 850, depth: 21 },
+        westRelay:   { left: 14, right: 385, y: 793, depth: 37 },
+        eastRoof:    { left: 1480, right: 1886, y: 708, depth: 31 },
+        signalSpine: { left: 1975, right: 2446, y: 682, depth: 20 },
+        crane:       { left: 1000, right: 1360, y: 622, depth: 15 },
+        skybridge:   { left: 1680, right: 2150, y: 566, depth: 19 },
+        antenna:     { left: 520, right: 1050, y: 522, depth: 23 },
+        loft:        { left: 14, right: 460, y: 452, depth: 32 },
+        crown:       { left: 1270, right: 1690, y: 379, depth: 31 },
+        westBridge:  { left: 355, right: 920, y: 366, depth: 21 },
+        signalDeck:  { left: 800, right: 1708, y: 280, depth: 18 },
+        roofCross:   { left: 1530, right: 2110, y: 217, depth: 21 },
+        roofGate:    { left: 1980, right: 2310, y: 105, depth: 28 }
     }
 
     const shafts = [
+        ['reservoir', 'pumpIntake', 140], ['reservoir', 'returnPipe', 1170],
+        ['pumpIntake', 'settling', 420], ['returnPipe', 'settling', 875],
+        ['returnPipe', 'bypassRamp', 1370], ['reservoir', 'bypassRamp', 1960],
+        ['settling', 'drain', 490], ['bypassRamp', 'drain', 1510],
+        ['bypassRamp', 'eastService', 2020], ['eastService', 'eastPump', 2220],
         ['drain', 'intake', 95], ['drain', 'pumps', 1800],
         ['intake', 'service', 331], ['trench', 'service', 585], ['trench', 'flyover', 874],
         ['service', 'flyover', 730], ['service', 'sump', 410], ['pumps', 'eastValve', 1580],
@@ -199,63 +229,91 @@
         ['gallery', 'conduit', 817], ['gallery', 'crossbeam', 952], ['gallery', 'hoist', 1207],
         ['conduit', 'archive', 518], ['overflow', 'archive', 299],
         ['archive', 'westRelay', 177], ['crossbeam', 'hoist', 1090], ['crossbeam', 'antenna', 792],
-        ['store', 'hoist', 1472], ['hoist', 'eastRoof', 1540], ['hoist', 'crane', 1276],
-        ['crane', 'antenna', 1022], ['eastRoof', 'crown', 1610], ['crane', 'crown', 1342]
+        ['store', 'serviceLanding', 1520], ['serviceLanding', 'hoistReturn', 1618], ['hoistReturn', 'hoist', 1432],
+        ['hoist', 'eastRoof', 1540], ['hoist', 'crane', 1276],
+        ['crane', 'antenna', 1022], ['eastRoof', 'crown', 1610], ['crane', 'crown', 1342],
+        ['eastPump', 'eastLinkLow', 2070], ['eastLinkLow', 'eastValve', 1760],
+        ['eastPump', 'ductRoom', 2320], ['ductRoom', 'batteryWalk', 2195],
+        ['batteryWalk', 'eastBay', 2080], ['eastBay', 'relayRoof', 2290],
+        ['relayRoof', 'eastBridge', 2160], ['store', 'eastBridge', 1808],
+        ['eastBridge', 'antennaHall', 2040], ['antennaHall', 'signalSpine', 2275],
+        ['eastRoof', 'skybridge', 1780], ['signalSpine', 'skybridge', 2070],
+        ['westRelay', 'loft', 298], ['loft', 'westBridge', 420], ['antenna', 'westBridge', 678],
+        ['westBridge', 'signalDeck', 855], ['crown', 'signalDeck', 1415],
+        ['signalDeck', 'roofCross', 1660], ['skybridge', 'roofCross', 1935], ['roofCross', 'roofGate', 2030]
     ]
 
     function at(deck, x, rise = 0) {
         return { x, y: decks[deck].y - rise }
     }
 
-    const relays = [
-        { ...at('eastRelay', 1819, 22), name: '东翼中继', color: '#a5eee7' },
-        { ...at('westRelay', 95, 22), name: '旧实验室中继', color: '#a5eee7' }
+    const relaysPerGroup = 2
+    const relayGroups = [
+        { name: '水路联锁', nodes: [
+            { ...at('settling', 752, 22), name: '沉砂池中继' },
+            { ...at('eastPump', 2360, 22), name: '回水泵房中继' }
+        ] },
+        { name: '电台联锁', nodes: [
+            { ...at('eastRelay', 1819, 22), name: '东翼中继' },
+            { ...at('relayRoof', 2390, 22), name: '备用电台中继' }
+        ] },
+        { name: '测向联锁', nodes: [
+            { ...at('westRelay', 95, 22), name: '旧实验室中继' },
+            { ...at('roofCross', 1820, 22), name: '测向台中继' }
+        ] }
     ]
-    const portal = at('crown', 1530)
+    const relays = relayGroups.flatMap(({ nodes }, group) => nodes.map(node => ({ ...node, group, color: mint })))
+    const allRelays = (1 << relays.length) - 1
+    const portal = at('roofGate', 2210)
     const portalMarker = { x: portal.x, y: portal.y - 43, color: violet }
+    const windLog = at('roofCross', 1574, 22)
     const sections = [
-        { ...at('intake', 170), name: '湖大旧站 · 进线机廊', ammo: 72, hint: '找齐两处中继。W/S 攀梯，边缘起跳可跨过断口。' },
+        { ...at('pumpIntake', 255), name: '湖大旧站 · 下层进线机廊', ammo: 72, hint: '先接通沉砂池和回水泵房中继。W/S 攀梯，边缘起跳可跨过断口。' },
+        { ...at('settling', 542), name: '沉砂池检修台', ammo: 54, hint: '已保存沉砂池。可沿北梯上集水沟，或从右梯绕去回水泵房。' },
         { ...at('junction', 560), name: '冷凝管岔口', ammo: 58, hint: '已保存冷凝管岔口。沿断梁可回到西侧排水房。' },
         { ...at('gallery', 1072), name: '回线检修台', ammo: 62, hint: '已保存回线检修台。西侧档案室与东侧吊机有不同入口。' },
-        { ...at('hoist', 1362), name: '吊机检修台', ammo: 66, hint: '已保存吊机检修台。从吊机臂或东侧外廊可上到天线舱。' },
+        { ...at('relayRoof', 2190), name: '备用电台检修台', ammo: 62, hint: '已保存备用电台。往上攀过连桥，可到山顶测向台。' },
+        { ...at('hoist', 1362), name: '吊机检修台', ammo: 66, hint: '已保存吊机检修台。折返栈道下通备件仓，吊机臂和东侧外廊继续向上。' },
         { ...arenaSpawn, name: '山顶回授舱', ammo: 84, hint: '首领检查点已保存。听预警，躲过齐射，等青色核心打开。', arena: true }
     ].map(item => ({ ...item, spawn: item.x, x: 0 }))
+    const arenaSection = sections.length - 1
 
     // Irregular bulkheads stop long falls and close off the ends of side rooms.
     const bulkheads = [
-        [0, 222, 14, 2108], [1886, 270, 14, 2060],
+        [0, 222, 14, mazeHeight - 222], [mazeWidth - 14, 135, 14, mazeHeight - 135],
         [14, 2068, 55, 95], [28, 1848, 42, 104], [14, 1553, 63, 105],
         [14, 1110, 64, 135], [14, 567, 61, 118], [14, 300, 34, 152],
-        [1825, 1930, 61, 137], [1844, 1272, 42, 128], [1825, 532, 61, 75],
+        [1825, 2008, 61, 59], [1844, 1272, 42, 128], [1825, 586, 61, 34],
         [395, 758, 32, 195], [552, 883, 34, 138], [864, 641, 35, 167],
         [1450, 425, 32, 143], [1710, 298, 32, 160],
-        [1407, 904, 18, 214], [1526, 905, 17, 211],
-        [66, 1449, 114, 33]
+        [66, 1449, 114, 33], [1060, 2402, 25, 109], [1830, 2318, 25, 77],
+        [1910, 1530, 22, 117], [2385, 1033, 30, 159]
     ]
 
     const cannons = [
+        [936, 2422, -1], [2374, 2186, -1], [2422, 1411, -1], [1900, 477, 1],
         [392, 2110, -1], [744, 1924, -1], [1243, 2074, 1], [1807, 1837, -1],
         [77, 1695, 1], [1015, 1576, -1], [1546, 1618, -1], [1810, 1418, -1],
-        [376, 1333, 1], [1244, 1214, -1], [619, 1033, 1], [1831, 1128, -1],
-        [89, 939, 1], [368, 735, -1], [1800, 633, -1], [1512, 295, -1]
+        [376, 1333, 1], [1244, 1214, -1], [619, 1033, 1], [1950, 1040, -1],
+        [89, 939, 1], [368, 735, -1], [1800, 633, -1], [1320, 327, 1]
     ]
 
     function buildMaze() {
         const ladders = shafts.map(([lower, upper, x]) => ({ lower, upper, x, top: decks[upper].y - 32, bottom: decks[lower].y }))
         const solid = bulkheads.map(([x, y, w, h]) => ({ x, y, w, h, wall: true }))
-        for (const [name, { left, right, y, depth }] of Object.entries(decks)) {
+        for (const [name, { left, right, y, depth, catwalk = false }] of Object.entries(decks)) {
             const openings = ladders.filter(rail => rail.upper === name).map(rail => rail.x).sort((a, b) => a - b)
             let x = left
             for (const opening of [...openings, right + 50]) {
                 const edge = Math.min(right, opening - 50)
-                if (edge > x) solid.push({ x, y, w: edge - x, h: depth, ledge: true })
+                if (edge > x) solid.push({ x, y, w: edge - x, h: depth, ledge: true, catwalk })
                 x = Math.max(x, opening + 50)
             }
         }
         for (const [x, y, direction] of cannons) {
             solid.push({ x: x - direction * 21 - 6, y: y - 42, w: 12, h: 66, wall: true })
         }
-        return { solid, ladders, gate: { x: 1424, y: 1016, w: 103, h: 16, ledge: true } }
+        return { solid, ladders }
     }
 
     const maze = buildMaze()
@@ -269,6 +327,10 @@
     ]
 
     const groundRobots = {
+        settling: ['crawler', 666, 3], bypassRamp: ['walker', 1700, 3],
+        eastPump: ['crawler', 2288, 3], batteryWalk: ['crawler', 2030, 4],
+        eastBay: ['walker', 2330, 3], antennaHall: ['crawler', 2180, 4],
+        westBridge: ['crawler', 790, 4], roofCross: ['crawler', 1840, 4],
         intake: ['crawler', 307, 3], trench: ['walker', 712, 3],
         service: ['crawler', 468, 3], pumps: ['walker', 1505, 3],
         flyover: ['crawler', 1050, 3], eastValve: ['crawler', 1490, 3],
@@ -288,41 +350,71 @@
         { type: 'drone', ...at('eastRoof', 1710, 132), hp: 4, direction: -1, patrol: [1538, 1812] },
         { type: 'drone', ...at('flyover', 1095, 128), hp: 3, direction: 1, patrol: [1000, 1225] },
         { type: 'drone', ...at('archive', 284, 117), hp: 4, direction: -1, patrol: [198, 363] },
+        { type: 'drone', ...at('bypassRamp', 1600, 100), hp: 3, direction: 1, patrol: [1560, 1800] },
+        { type: 'drone', ...at('antennaHall', 2230, 90), hp: 4, direction: -1, patrol: [2130, 2360] },
         { type: 'boss', x: flightOrigin.x, y: arenaFloor - 38, hp: bossHealth, direction: -1, arena: true }
     ].map(spec => ({ arena: false, ...spec }))
 
-    function pickup(deck, x, kind, amount = 0) {
-        return [x, at(deck, x, 22).y, kind, amount]
+    function arenaAmmoSlot(id) {
+        return Number.isSafeInteger(id) && id <= firstArenaAmmoId
+            ? (firstArenaAmmoId - id) % arenaAmmoX.length
+            : -1
+    }
+    const explorationGear = {
+        ammo: { name: '弹药包', color: '#f4c67f', amount: 16 },
+        shield: { name: '护盾补给', color: '#a6ebcb', amount: 1 },
+        pulse: { name: '蓝脉护罩', color: '#81dcff', amount: 1 },
+        flash: { name: '闪步线圈', color: '#ffe08a', amount: 8 },
+        echo: { name: '回声弹匣', color: '#f9a8cc', amount: 5 },
+        weapon: { name: '特殊弹药', color: '#b5eaf6', amount: 9 },
+        guard: { name: '中南校徽盾牌', color: '#b6f1e8', amount: 1 },
+        slow: { name: '缓速模块', color: '#d4b5ff', amount: 12 }
+    }
+    const flashMovementMultiplier = 1.3
+    const echoRifleCooldown = .075
+    // Each district deals all eight items from its quota to distinct platforms.
+    const supplyDistricts = [
+        { quota: { ammo: 4, shield: 1, pulse: 1, flash: 1, guard: 1 }, spots: [
+            ['pumpIntake', 365], ['returnPipe', 1400], ['settling', 650], ['bypassRamp', 1750], ['intake', 225],
+            ['trench', 850], ['pumps', 1640], ['eastService', 2315], ['eastPump', 2120], ['service', 500]
+        ] },
+        { quota: { ammo: 3, shield: 1, pulse: 1, flash: 1, echo: 1, weapon: 1 }, spots: [
+            ['flyover', 1048], ['eastLinkLow', 1900], ['sump', 162], ['junction', 650], ['switchgear', 1320],
+            ['batteryWalk', 1980], ['eastRelay', 1770], ['overflow', 315], ['transformer', 533], ['eastBay', 2348]
+        ] },
+        { quota: { ammo: 3, shield: 1, pulse: 1, flash: 1, echo: 1, slow: 1 }, spots: [
+            ['store', 1630], ['relayRoof', 2138], ['archive', 370], ['crossbeam', 731], ['hoist', 1320],
+            ['antennaHall', 2200], ['westRelay', 280], ['antenna', 598], ['signalSpine', 2165],
+            ['signalDeck', 1150], ['roofCross', 1840]
+        ] }
+    ]
+
+    function shuffled(values, random) {
+        const order = [...values]
+        for (let i = order.length - 1; i > 0; i--) {
+            const j = Math.floor(random() * (i + 1))
+            ;[order[i], order[j]] = [order[j], order[i]]
+        }
+        return order
     }
 
-    const supplies = [
-        pickup('intake', 220, 'ammo', 16), pickup('trench', 753, 'ammo', 18),
-        pickup('pumps', 1680, 'ammo', 16), pickup('service', 230, 'shield'),
-        pickup('flyover', 1035, 'ammo', 16), pickup('eastValve', 1820, 'shield'),
-        pickup('sump', 331, 'ammo', 14), pickup('junction', 1030, 'ammo', 18),
-        pickup('switchgear', 1330, 'shield'), pickup('eastRelay', 1735, 'ammo', 16),
-        pickup('overflow', 56, 'ammo', 16), pickup('transformer', 518, 'shield'),
-        pickup('gallery', 1235, 'ammo', 18), pickup('store', 1578, 'ammo', 16),
-        pickup('conduit', 525, 'shield'), pickup('archive', 132, 'ammo', 18),
-        pickup('crossbeam', 669, 'ammo', 16), pickup('westRelay', 284, 'shield'),
-        pickup('hoist', 1315, 'shield'), pickup('eastRoof', 1775, 'ammo', 17),
-        pickup('antenna', 656, 'ammo', 16), pickup('loft', 114, 'ammo', 18),
-        pickup('crown', 1477, 'shield'),
-        [arena.x + 124, arenaFloor - 22, 'shield'], [arena.x + 839, arenaFloor - 22, 'ammo', 18]
-    ]
-    const maintenancePass = { id: 'pass', name: '检修通行牌', color: '#ffd28a' }
-    const pulseShield = { name: '蓝脉护罩', color: '#81dcff' }
-    const passSpawns = [
-        at('store', 1827, 22),
-        at('eastRelay', 1637, 22),
-        at('switchgear', 1301, 22),
-        at('store', 1453, 22)
-    ]
-    const explorationGear = [
-        { ...at('trench', 1006, 22), ...pulseShield, id: 'shield-east' },
-        { ...at('loft', 191, 22), ...pulseShield, id: 'shield-west' }
-    ]
+    function dealExplorationPickups(random = Math.random) {
+        return supplyDistricts.flatMap(({ quota, spots }) => {
+            const kinds = Object.entries(quota).flatMap(([kind, count]) => Array(count).fill(kind))
+            const types = shuffled(kinds, random)
+            return shuffled(spots, random).slice(0, types.length).map(([deck, x], i) => ({
+                ...at(deck, x, 22), id: `cache-${deck}`, kind: types[i]
+            }))
+        })
+    }
     const chambers = [
+        { x: 14, y: 2290, w: 1000, h: 445, color: '#414649', beam: '#605b55', inner: '#30363f', lights: [166, 514, 779] },
+        { x: 1020, y: 2301, w: 1426, h: 434, color: '#424650', beam: '#596573', inner: '#303743', lights: [170, 580, 955, 1270] },
+        { x: 1890, y: 1795, w: 556, h: 490, color: '#444247', beam: '#746557', inner: '#352f36', lights: [115, 338, 504] },
+        { x: 1910, y: 1130, w: 536, h: 711, color: '#3a4a51', beam: '#596b72', inner: '#293741', lights: [95, 300, 438] },
+        { x: 1890, y: 490, w: 556, h: 646, color: '#384552', beam: '#546775', inner: '#27333d', lights: [100, 268, 446] },
+        { x: 350, y: 188, w: 1385, h: 232, color: '#3b424d', beam: '#575d74', inner: '#303440', lights: [104, 420, 758, 1230] },
+        { x: 1530, y: 20, w: 784, h: 505, color: '#35434d', beam: '#546773', inner: '#263340', lights: [156, 440, 664] },
         { x: 14, y: 1918, w: 445, h: 370, color: '#4e4145', beam: '#604c4e', inner: '#362f37', lights: [90, 292] },
         { x: 395, y: 1832, w: 719, h: 465, color: '#3c3944', beam: '#584348', inner: '#312e38', lights: [125, 420] },
         { x: 1153, y: 1660, w: 733, h: 619, color: '#4a383d', beam: '#765247', inner: '#392f36', lights: [102, 347, 614] },
@@ -335,6 +427,13 @@
         { x: 14, y: 285, w: 475, h: 330, color: '#3b3b49', beam: '#55576a', inner: '#2a2f3e', lights: [105, 306] }
     ]
     const landmarks = [
+        { ...at('pumpIntake', 264, 103), name: '湖大旧站 · 下层进线机廊' },
+        { ...at('settling', 690, 112), name: '沉砂池 · 北梯通集水沟' },
+        { ...at('returnPipe', 1264, 104), name: '回水管道 · 东侧支路' },
+        { ...at('eastPump', 2260, 109), name: '回水泵房 · 上接电池走廊' },
+        { ...at('relayRoof', 2338, 108), name: '备用电台' },
+        { ...at('skybridge', 1985, 102), name: '外廊 · 通往测向台' },
+        { ...at('roofCross', 1770, 94), name: '湖大山顶 · 测向台' },
         { ...at('intake', 148, 112), name: '湖大旧站 · 进线机廊' },
         { ...at('drain', 263, 44), name: '集水沟 · 左侧梯回机廊' },
         { ...at('sump', 160, 116), name: '冷凝池 · 右侧断梁' },
@@ -344,46 +443,96 @@
         { ...at('westRelay', 158, 101), name: '旧实验室' },
         { ...at('hoist', 1325, 114), name: '天线吊机' },
         { ...at('loft', 190, 107), name: '西侧盲端' },
-        { x: 1472, y: 1084, name: '吊机竖井 · 检修闸' }
+        { ...at('store', 1520, 60), name: '吊机检修栈道 ↑' },
+        { ...at('serviceLanding', 1607, 56), name: '折返栈道 · 右梯' },
+        { ...at('hoistReturn', 1496, 56), name: '折返栈道 · 左梯' }
     ]
+    const gateAnchors = [
+        ['reservoir', 1230, '+', 42, 24],
+        ['pumpIntake', 278, '+'],
+        ['returnPipe', 1268, '×'],
+        ['settling', 653, '−'],
+        ['bypassRamp', 1680, '+'],
+        ['drain', 1110, '÷'],
+        ['eastService', 2162, '×'],
+        ['intake', 226, '−'],
+        ['trench', 778, '+'],
+        ['pumps', 1522, '÷'],
+        ['eastPump', 2290, '÷', 50, 8],
+        ['service', 483, '−'],
+        ['eastLinkLow', 1948, '+'],
+        ['flyover', 1050, '÷'],
+        ['eastValve', 1670, '×', 50, 30],
+        ['ductRoom', 2240, '−', 50, 18],
+        ['sump', 174, '+'],
+        ['beam', 485, '÷', 22, 5, 15],
+        ['batteryWalk', 2019, '×'],
+        ['junction', 758, '×'],
+        ['switchgear', 1344, '+'],
+        ['eastRelay', 1656, '÷'],
+        ['eastBay', 2230, '×'],
+        ['overflow', 350, '−', 50, 24],
+        ['transformer', 519, '+'],
+        ['gallery', 1029, '÷'],
+        ['relayRoof', 2212, '+', 50, 18],
+        ['store', 1632, '−', 34, 18],
+        ['conduit', 667, '+'],
+        ['eastBridge', 1905, '÷'],
+        ['serviceLanding', 1450, '×', 50, 8],
+        ['archive', 130, '−', 50, 24],
+        ['hoistReturn', 1490, '+', 34, 18],
+        ['crossbeam', 853, '÷'],
+        ['antennaHall', 2158, '×'],
+        ['hoist', 1335, '−'],
+        ['westRelay', 338, '×', 50, 18],
+        ['eastRoof', 1684, '÷'],
+        ['signalSpine', 2179, '×', 38, 20],
+        ['crane', 1180, '−'],
+        ['skybridge', 1984, '−', 50, 24],
+        ['antenna', 888, '÷'],
+        ['loft', 202, '×'],
+        ['crown', 1478, '−', 34, 18],
+        ['westBridge', 579, '+'],
+        ['signalDeck', 1252, '÷'],
+        ['roofCross', 1746, '+', 50, 24],
+        ['roofGate', 2128, '−', 50, 30]
+    ].map(([deck, x, operator, rise = 50, radius, halfHeight]) =>
+        ({ ...at(deck, x, rise), floorY: decks[deck].y, operator, radius, halfHeight }))
+    const arenaGates = [
+        [202, 48, '+'], [350, 158, '+'], [arena.w / 2, 142, '×'], [572, 158, '×'], [696, 48, '+']
+    ].map(([x, height, operator]) => ({ x: arena.x + x, y: arenaFloor - height, floorY: arenaFloor, operator }))
+
     const level = {
         [mazeLevel]: true,
+        [gateMap]: [...gateAnchors, ...arenaGates],
         name: '湖大 · 旧信号站', clearBonus: 2400, end: arena.x + arena.w + 12, goal: arena.x + arena.w - 38,
         barrier: arena.x + arena.w, sections, platforms: [], gaps: [],
-        encounter: robots.map(({ type, x, y, hp }) => [type, x, y, hp]), supplies,
-        gear: [pickup('transformer', 480, 'weapon', 9), pickup('sump', 105, 'guard'), pickup('archive', 185, 'slow', 12)],
-        rocket: at('loft', 314, 22),
+        encounter: robots.map(({ type, x, y, hp }) => [type, x, y, hp]),
+        supplies: [[arena.x + 124, arenaFloor - 22, 'shield']],
+        rocket: at('loft', 376, 22),
         boss: { score: 1450 },
         threat: { speed: .95, walkerRange: 300, droneRange: 320, rate: .9, proneDelay: 1.05, walkerSpread: [0], droneSpread: [-.08, .08] }
     }
 
     const stories = {
-        entry: {
-            title: '湖大旧信号站', chapter: '第 5 关 · 湘江之后', duration: 11.5, lines: [
-                [0, '湖大值班员', '停火广播两岸都收到了。前锋，湖大山顶旧站还在用备用信号重复旧指令。'],
-                [3.4, '前锋', '我进机廊。旧站的控制回路怎么走？'],
-                [6.5, '湖大值班员', '接通东翼和旧实验室的两处中继，顶层传送门会送你进回授舱。']
-            ]
-        },
-        transfer: {
-            title: '山顶回授舱', chapter: '中继接通 · 正在传送', duration: 3.35, lines: [
-                [0, '旧站终端', '两处中继已联锁。启动独立舱转接。'],
-                [1.55, '湖大值班员', '回授机还在运行。等它开核心，再打。']
-            ]
-        },
-        transform: {
-            title: '飞行核心升空', chapter: '岳麓回授机 · 第二阶段', duration: 3.9, lines: [
-                [.42, '旧站终端', '已补给 50 发步枪弹。地面机体正在释放飞行核心。'],
-                [2.1, '湖大值班员', '外壳脱落了。瞄准升空的核心，等它打开。']
-            ]
-        },
-        exit: {
-            title: '一路安静', chapter: '第五关完结 · 湖大旧站', duration: 10, lines: [
-                [0, '旧站终端', '旧指令已注销。山顶回线切换至停火广播。'],
-                [3, '湖大值班员', '这回没有回声了。明早一起从湘江桥走吧。'],
-                [6.4, '前锋', '好。你也别值夜班了。']
-            ]
-        }
+        entry: { title: '湖大旧信号站', chapter: '第 5 关 · 湘江之后', duration: 11.5, lines: [
+            [0, '湖大值班员', '停火广播两岸都收到了。前锋，湖大山顶旧站还在用备用信号重复旧指令。'],
+            [3.4, '前锋', '我进机廊。旧站的控制回路怎么走？'],
+            [6.5, '湖大值班员', '中继按水路、电台、测向三组联锁。每组接通两处才会给下一组送电。']
+        ] },
+        transfer: { title: '山顶回授舱', chapter: '中继接通 · 正在传送', duration: 3.35, lines: [
+            [0, '旧站终端', '六处中继已联锁。启动独立舱转接。'],
+            [1.55, '湖大值班员', '回授机还在运行。等它开核心，再打。']
+        ] },
+        transform: { title: '飞行核心升空', chapter: '岳麓回授机 · 第二阶段', duration: 3.9, lines: [
+            [.42, '旧站终端', '已补给 50 发步枪弹。地面机体正在释放飞行核心。'],
+            [2.1, '湖大值班员', '外壳脱落了。瞄准升空的核心，等它打开。']
+        ] },
+        exit: { title: '一路安静', chapter: '第五关完结 · 湖大旧站', duration: 10, lines: [
+            [0, '旧站终端', '旧指令已注销。山顶回线切换至停火广播。'],
+            [3, '湖大值班员', '这回没有回声了。明早一起从湘江桥走吧。'],
+            [6.4, '前锋', '好。你也别值夜班了。']
+        ] }
     }
 
     function overlap(a0, a1, b0, b1) { return a1 > b0 && a0 < b1 }
@@ -429,7 +578,6 @@
             level.special = game.mods.levelFor(2).special
             const riverLevel = game.mods.levelFor(3)
             this.supportDroneHp = riverLevel.encounter.find(([type]) => type === 'drone')[3]
-            this.supportDroneThreat = { ...riverLevel.threat, eliteDroneSpread: undefined }
 
             /** Overrides installed on the live game objects; null while unmounted. */
             this.undo = null
@@ -439,19 +587,27 @@
             this.pointer = null
             this.inArena = false
             this.relayMask = 0
+            this.windLogRead = false
+            this.nextRelayRequestAt = 0
             this.portalWarned = false
             this.bossAnnounced = false
             this.victoryDelay = -1
             this.supportEndsAt = null
+            this.nextArenaAmmoAt = 0
+            this.arenaAmmoCycle = 0
+            this.takenArenaAmmo = new Set()
             this.bossHazards = []
             this.hazardSeq = 0
-            this.taken = new Set()
+            this.taken = new Map()
             this.visitedPads = new Set()
-            this.explorationPickups = [...explorationGear]
+            this.explorationPickups = []
             this.shieldCharged = false
+            this.flashTime = 0
+            this.echoRounds = 0
+            this.pickupCheckpoint = null
             this.horizontalProgressStyle = null
             /** Guest only: pickups requested but not yet confirmed by the host. */
-            this.pendingTakes = new Set()
+            this.pendingTakes = new Map()
             /** Guest only: checkpoint index the local body was placed at. */
             this.syncSection = -1
             /** True once the level pack is installed; cleared when leaving. */
@@ -481,8 +637,27 @@
             return this.inArena ? arenaSolid : maze.solid
         }
 
-        gateClosed() {
-            return !this.inArena && !this.taken.has(maintenancePass.id)
+        get relaysReady() {
+            return this.relayMask === allRelays
+        }
+
+        get relayCount() {
+            return relays.filter((_, index) => this.relayMask & (1 << index)).length
+        }
+
+        get relayGroup() {
+            return Math.floor(this.relayCount / relaysPerGroup)
+        }
+
+        relayAvailable(index, group = this.relayGroup) {
+            return relays[index]?.group === group && !(this.relayMask & (1 << index))
+        }
+
+        touchedRelay() {
+            const p = this.game.player
+            const group = this.relayGroup
+            return relays.findIndex((node, index) => this.relayAvailable(index, group)
+                && Math.abs(p.x - node.x) <= 40 && Math.abs(p.y - node.y - 22) <= 28)
         }
 
         progress() {
@@ -502,10 +677,6 @@
             }
         }
 
-        blocks() {
-            return this.gateClosed() ? [...maze.solid, maze.gate] : this.solids()
-        }
-
         focusCamera(delta, snap = false) {
             const { x, y } = this.game.player
             const left = this.inArena ? arena.x : 0
@@ -516,6 +687,26 @@
             this.cameraX += (desiredX - this.cameraX) * blend
             this.cameraY += (desiredY - this.cameraY) * blend
             if (this.game.camera.position) this.game.camera.position.x = this.cameraX + this.game.width / 2
+        }
+
+        spawnArenaAmmo(x, id) {
+            this.game.spawnPickup('ammo', x, arenaFloor - 22, 18).id = id
+        }
+
+        refreshArenaAmmo() {
+            const firstId = firstArenaAmmoId - this.arenaAmmoCycle++ * arenaAmmoX.length
+            for (const [slot, x] of arenaAmmoX.entries()) {
+                if (this.game.supplies.some(item => item.kind === 'ammo' && item.x === x && item.y === arenaFloor - 22)) continue
+                this.spawnArenaAmmo(x, firstId - slot)
+            }
+        }
+
+        syncArenaAmmo(supplies) {
+            for (const id of supplies) {
+                const slot = arenaAmmoSlot(id)
+                if (slot < 0 || this.takenArenaAmmo.has(id) || this.game.supplies.some(item => item.id === id)) continue
+                this.spawnArenaAmmo(arenaAmmoX[slot], id)
+            }
         }
 
         setBody(index) {
@@ -530,6 +721,10 @@
             p.velocity.y = 0
             p.grounded = !this.inArena
             if (this.inArena) p.invincible = Math.max(p.invincible, 1.5)
+            if (this.inArena && !this.isGuest && !this.game.bossDone) {
+                this.refreshArenaAmmo()
+                this.nextArenaAmmoAt = this.game.levelRunTime + arenaAmmoInterval
+            }
             this.bossAnnounced = this.game.bossDone
             this.victoryDelay = -1
             this.supportEndsAt = null
@@ -596,11 +791,13 @@
             if (horizontal) p.facing = horizontal
             const width = p.prone ? 19 : 12
             const height = p.prone ? 16 : 42
-            this.moveX(p, horizontal * delta * (p.prone ? 112 : climb ? 182 : 254), width, height, solid)
+            const boost = this.flashTime > 0 ? flashMovementMultiplier : 1
+            const speed = p.prone ? 112 : (climb ? 182 : 254) * boost
+            this.moveX(p, horizontal * delta * speed, width, height, solid)
 
             if (climb && nearLadder()) {
                 const climbDirection = Number(down) - Number(up)
-                const to = clamp(p.y + climbDirection * 214 * delta, rail.top, rail.bottom)
+                const to = clamp(p.y + climbDirection * 214 * boost * delta, rail.top, rail.bottom)
                 if (!horizontal) p.x += (rail.x - p.x) * Math.min(1, delta * 13)
                 p.velocity.y = 0
                 p.climbing = to < rail.bottom || up
@@ -645,7 +842,7 @@
         }
 
         lineClear(x, y, tx, ty) {
-            return !this.blocks().some(block => segmentBox(x, y, tx - x, ty - y, block) !== null)
+            return !this.solids().some(block => segmentBox(x, y, tx - x, ty - y, block) !== null)
         }
 
         fireRobot(enemy, target, spread, scale = 1) {
@@ -697,12 +894,13 @@
                 this.callAirSupport()
                 return
             }
-            if (attack.kind === 'laser' || attack.kind === 'groundBurst') {
+            if (attack.kind === 'laser' || attack.kind === 'groundBurst' || attack.kind === 'blade') {
+                const hazard = bossHazard(attack, target, enemy)
                 this.bossHazards.push({
-                    ...bossHazard(attack, target),
+                    ...hazard,
                     id: this.hazardSeq++,
                     name: skill.name,
-                    life: attack.duration,
+                    life: hazard.duration,
                     hit: false
                 })
                 this.game.audio.tone(attack.kind === 'laser' ? 152 : 78, .22, .06, 'triangle')
@@ -725,9 +923,6 @@
                     const origin = ray(enemy, angle, 33)
                     this.placeBossBullet(shot, origin, ray(enemy, angle, 150), attack.speed, 1.65)
                 })
-            } else if (attack.kind === 'cross') {
-                bullets = this.fireRobot(enemy, target, [0, 0])
-                bullets.forEach((shot, index) => this.placeBossBullet(shot, crossOrigins[index], target, attack.speed, 2.2))
             } else {
                 const x = enemy.direction > 0 ? arena.x + 24 : arena.x + arena.w - 24
                 const y = sweepY(attack.kind)
@@ -741,6 +936,7 @@
             const state = enemy.maze
             const fast = enemy.hp <= enemy.maxHp / 2
             const airborne = state.form === 2
+            const skills = airborne ? flightSkills : bossSkills
             if (airborne) {
                 state.flightTime += delta
                 const nextX = enemy.x + state.flightDirection * (fast ? 134 : 114) * delta
@@ -763,12 +959,15 @@
                 const target = this.game.pickTarget(enemy.x, 680)
                 enemy.direction = target.x < enemy.x ? -1 : 1
                 state.target = { x: target.x, y: target.y - 22 }
-                state.skill = rollBossSkill(Math.random(), airborne ? flightSkills : bossSkills)
+                const pool = state.basicSkillStreak >= maxBasicSkills ? skills.slice(-2) : skills
+                state.skill = rollBossSkill(Math.random(), pool)
                 state.nextAttack = 0
                 this.game.audio.tone(51, .21, .06, 'square')
             } else if (enemy.phase === 'warning' && enemy.clock >= state.skill.warning - (fast ? .14 : 0)) {
                 enemy.phase = 'volley'
                 enemy.clock = 0
+                const highTier = skills.indexOf(state.skill) >= skills.length - 2
+                state.basicSkillStreak = highTier ? 0 : state.basicSkillStreak + 1
             } else if (enemy.phase === 'exposed' && enemy.clock >= (fast ? 2.65 : 3.05)) {
                 enemy.phase = 'idle'
                 enemy.clock = 0
@@ -779,7 +978,7 @@
             while (state.nextAttack < attacks.length && enemy.clock >= attacks[state.nextAttack].at) {
                 this.fireBossAttack(enemy, attacks[state.nextAttack++])
             }
-            if (enemy.clock >= attacks.at(-1).at + .64) {
+            if (enemy.clock >= attacks.at(-1).at + .64 && !this.bossHazards.some(hazard => hazard.kind === 'blade')) {
                 enemy.phase = 'exposed'
                 enemy.clock = 0
                 this.game.playCombatCue('coreReady')
@@ -889,7 +1088,7 @@
             return { x: player.x - half, y: player.y - height, w: half * 2, h: height }
         }
 
-        hazardHitsPlayer(hazard, body) {
+        hazardHitsPlayer(hazard, body, delta) {
             if (hazard.kind === 'groundBurst') {
                 return hazard.centers.some(({ x, y }) => {
                     const dx = x - clamp(x, body.x, body.x + body.w)
@@ -897,8 +1096,14 @@
                     return dx * dx + dy * dy <= hazard.radius ** 2
                 })
             }
-            const radius = hazard.width / 2
-            const hitbox = { x: body.x - radius, y: body.y - radius, w: body.w + hazard.width, h: body.h + hazard.width }
+            const width = hazard.width ?? hazard.radius * 2
+            const radius = width / 2
+            const hitbox = { x: body.x - radius, y: body.y - radius, w: body.w + width, h: body.h + width }
+            if (hazard.kind === 'blade') {
+                const from = bladePosition(hazard)
+                const to = bladePosition(hazard, hazard.life - delta)
+                return segmentBox(from.x, from.y, to.x - from.x, to.y - from.y, hitbox) !== null
+            }
             return hazard.lanes.some(({ origin, end }) =>
                 segmentBox(origin.x, origin.y, end.x - origin.x, end.y - origin.y, hitbox) !== null)
         }
@@ -907,7 +1112,7 @@
             const p = this.game.player
             const body = this.playerShotBox(p)
             for (const hazard of this.bossHazards) {
-                if (!hazard.hit && !p.dead && p.invincible <= 0 && this.hazardHitsPlayer(hazard, body)) {
+                if (!hazard.hit && !p.dead && p.invincible <= 0 && this.hazardHitsPlayer(hazard, body, delta)) {
                     hazard.hit = true
                     p.damage('', hazard.name)
                 }
@@ -916,13 +1121,27 @@
             this.bossHazards = this.bossHazards.filter(hazard => hazard.life > 0)
         }
 
+        roundLimit(shot, dx, dy, solid, opponents) {
+            const { x, y } = shot
+            const p = this.game.player
+            let end = this.firstWallContact(x, y, dx, dy, solid)
+            if (shot.hostile) {
+                if (!p.dead) end = Math.min(end, segmentBox(x, y, dx, dy, this.playerShotBox(p, shot.wave)) ?? Infinity)
+            } else {
+                for (const enemy of opponents) {
+                    if (shot.contacts?.has(enemy.id)) continue
+                    end = Math.min(end, segmentBox(x, y, dx, dy, this.robotBox(enemy)) ?? Infinity)
+                }
+            }
+            return end
+        }
+
         cancelOrdinaryRounds(delta, solid) {
             if (delta <= 0) return
             const ordinary = this.game.shots.filter(shot => shot.life > 0 && !shot.mirror
                 && !shot.rocket && !shot.wave && !shot.weapon && !shot.towerLane && !shot.contacts)
             if (!ordinary.some(shot => shot.hostile) || !ordinary.some(shot => !shot.hostile)) return
 
-            const p = this.game.player
             const opponents = this.game.enemies.filter(enemy => !enemy.destroyed && enemy.maze?.spec.arena === this.inArena)
             const friendly = []
             const hostile = []
@@ -931,16 +1150,9 @@
                 const step = shot.hostile && this.game.slowTime > 0 ? delta * .6 : delta
                 const dx = shot.velocity.x * step
                 const dy = shot.velocity.y * step
-                let end = Math.min(1, shot.life / step, this.firstWallContact(x, y, dx, dy, solid))
-                if (shot.hostile) {
-                    if (!p.dead) end = Math.min(end, segmentBox(x, y, dx, dy, this.playerShotBox(p, false)) ?? Infinity)
-                    hostile.push({ shot, x, y, dx, dy, end })
-                } else {
-                    for (const enemy of opponents) {
-                        end = Math.min(end, segmentBox(x, y, dx, dy, this.robotBox(enemy)) ?? Infinity)
-                    }
-                    friendly.push({ shot, x, y, dx, dy, end })
-                }
+                const end = Math.min(1, shot.life / step, this.roundLimit(shot, dx, dy, solid, opponents))
+                const side = shot.hostile ? hostile : friendly
+                side.push({ shot, x, y, dx, dy, end })
             }
 
             const collisions = []
@@ -965,7 +1177,11 @@
             const p = this.game.player
             const left = this.inArena ? arena.x : 0
             const right = this.inArena ? arena.x + arena.w : mazeWidth
-            this.cancelOrdinaryRounds(delta, solid)
+            const gatePhysics = this.game[gateStep]
+            const opponents = gatePhysics ? this.game.enemies.filter(enemy => !enemy.destroyed && enemy.maze?.spec.arena === this.inArena) : []
+            if (!gatePhysics?.(delta, (shot, dx, dy) => this.roundLimit(shot, dx, dy, solid, opponents))) {
+                this.cancelOrdinaryRounds(delta, solid)
+            }
             for (const shot of this.game.shots) {
                 if (this.game.mode !== 'playing') break
                 if (shot.life <= 0) continue
@@ -1027,12 +1243,28 @@
             this.game.shots = this.game.shots.filter(shot => shot.life > 0)
         }
 
+        capturePickupCheckpoint() {
+            this.pickupCheckpoint = {
+                taken: new Map(this.taken), shield: this.shieldCharged, flash: this.flashTime, echo: this.echoRounds
+            }
+        }
+
+        restorePickupCheckpoint() {
+            const saved = this.pickupCheckpoint
+            if (this.online || !saved) return
+            this.taken = new Map(saved.taken)
+            this.shieldCharged = saved.shield
+            this.flashTime = saved.flash
+            this.echoRounds = saved.echo
+        }
+
         savePad(index) {
             if (this.isGuest) return
             const pad = sections[index]
             this.visitedPads.add(index)
             this.game.sectionIndex = index
             this.game.checkpoint = this.game.captureCheckpoint(index, Math.max(this.game.player.ammo, pad.ammo))
+            this.capturePickupCheckpoint()
             this.game.player.ammo = this.game.checkpoint.ammo
             this.game.player.hp = 4
             this.game.events.emit('checkpoint', index, pad.name)
@@ -1041,11 +1273,11 @@
         }
 
         startPortal() {
-            if (this.isGuest) return
-            this.savePad(4)
+            if (this.isGuest || this.inArena || !this.relaysReady) return
+            this.savePad(arenaSection)
             this.game.shots = []
             this.game.sparks = []
-            this.setBody(4)
+            this.setBody(arenaSection)
             this.openStory('transfer')
         }
 
@@ -1053,27 +1285,22 @@
         interactiveMap() {
             if (this.inArena) return
             const p = this.game.player
-            for (let i = 0; i < relays.length; i++) {
-                const node = relays[i]
-                if (this.relayMask & (1 << i) || Math.abs(p.x - node.x) > 40 || Math.abs(p.y - node.y - 22) > 28) continue
-                this.activateRelay(i)
+            this.activateRelay(this.touchedRelay())
+            if (!this.windLogRead && this.game.combatants().some(player => !player.dead
+                && Math.abs(player.x - windLog.x) <= 25 && Math.abs(player.y - 22 - windLog.y) <= 25)) {
+                this.windLogRead = true
+                this.announce('风廊值班记录 · 测向台复电后，旧风洞可能继续发送演练坐标。停机柄在听风台内。', 6)
             }
-            for (let i = 1; i < 4; i++) {
+            for (let i = 1; i < arenaSection; i++) {
                 const pad = sections[i]
                 if (!this.visitedPads.has(i) && Math.abs(p.x - pad.spawn) < 41 && Math.abs(p.y - pad.y) < 27) this.savePad(i)
             }
-            for (const item of this.explorationPickups) {
-                const isPass = item.id === maintenancePass.id
-                if (!isPass && this.shieldCharged) continue
-                if (this.taken.has(item.id) || Math.abs(p.x - item.x) > 24 || Math.abs(p.y - 22 - item.y) > 27) continue
-                this.hostTake(item.id)
-                if (!isPass) this.grantShield()
-            }
+            this.collectExplorationPickup()
             const nearPortal = Math.abs(p.x - portal.x) < 37 && Math.abs(p.y - portal.y) < 44
-            if (nearPortal && this.relayMask === 3) this.startPortal()
+            if (nearPortal && this.relaysReady) this.startPortal()
             else if (nearPortal && !this.portalWarned) {
                 this.portalWarned = true
-                this.game.director.notice('还需接通东翼与旧实验室的中继。', 2.8)
+                this.game.director.notice(`还需接通 ${relays.length - this.relayCount} 处中继。`, 2.8)
             }
             if (!nearPortal) this.portalWarned = false
         }
@@ -1098,7 +1325,12 @@
             this.game.elapsed += delta
             this.game.levelRunTime += delta
             this.game.levelTime += delta
+            this.flashTime = Math.max(0, this.flashTime - delta)
             if (this.supportEndsAt !== null && this.game.levelRunTime >= this.supportEndsAt) this.clearSupportDrones()
+            if (this.inArena && !this.isGuest && !this.game.bossDone && this.game.levelRunTime >= this.nextArenaAmmoAt) {
+                this.refreshArenaAmmo()
+                this.nextArenaAmmoAt += arenaAmmoInterval
+            }
             this.game.slowTime = Math.max(0, this.game.slowTime - delta)
             this.game.guardTime = Math.max(0, this.game.guardTime - delta)
             this.game.timer -= delta
@@ -1113,7 +1345,7 @@
                 return
             }
 
-            const solid = this.blocks()
+            const solid = this.solids()
             this.stepHero(delta, solid)
             if (this.isGuest) this.guestInteract()
             else this.interactiveMap()
@@ -1197,7 +1429,7 @@
             this.game.epilogue = false
             this.game.director.changeMode('playing')
             const hint = chapter === 'transform' ? '步枪弹 +50 · 等飞行核心打开再射击'
-                : chapter === 'transfer' ? sections[4].hint : sections[0].hint
+                : chapter === 'transfer' ? sections[arenaSection].hint : sections[0].hint
             this.game.director.notice(hint, 4)
             document.activeElement?.blur()
         }
@@ -1229,11 +1461,16 @@
         startFifth(totals) {
             this.mount()
             this.relayMask = 0
+            this.windLogRead = false
+            this.nextRelayRequestAt = 0
             this.portalWarned = false
             this.taken.clear()
             this.visitedPads.clear()
-            this.explorationPickups = [...explorationGear]
+            this.explorationPickups = dealExplorationPickups()
             this.shieldCharged = false
+            this.flashTime = 0
+            this.echoRounds = 0
+            this.capturePickupCheckpoint()
             this.pendingTakes.clear()
             this.syncSection = -1
             this.story = null
@@ -1244,32 +1481,22 @@
         }
 
         quickKey(event) {
-            // if (event.code === 'Tab' || event.key === 'Tab') {
-            //     event.preventDefault()
-            //     return
-            // }
-
             if ((event.code !== 'Tab' && event.key !== 'Tab') || event.repeat || event.defaultPrevented
                 || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
-            if (!this.game.mods.isActive(id) || !this.canEnterFifth() || this.game.levelIndex >= fifth
-                || !['title', 'playing', 'intro'].includes(this.game.mode)) return
+            if (this.game.mode !== 'title' || !this.game.mods.isActive(id) || !this.canEnterFifth() || this.game.levelIndex >= fifth) return
             if (this.app.modScreen?.open || this.app.keyScreen?.open || this.app.netScreen?.open
                 || event.target?.closest?.('input, textarea, select, [contenteditable]')) return
 
             event.preventDefault()
             event.stopPropagation()
-            this.game.mods.lock()
-            this.game.audio.init()
-            const fresh = this.game.mode === 'title'
-            if (fresh) {
-                this.game.audio.stopTransport(true)
-                this.game.revivesRemaining = this.game.maxRevives
-                this.game.runReview = []
-                if (this.game.view.soundtrack.readyState) this.game.view.soundtrack.currentTime = 0
-            }
-            const totals = fresh ? { elapsed: 0, kills: 0, score: 0 }
-                : { elapsed: this.game.elapsed, kills: this.game.kills, score: this.game.score }
-            this.startFifth(totals)
+            const { game } = this
+            game.mods.lock()
+            game.audio.init()
+            game.audio.stopTransport(true)
+            game.revivesRemaining = game.maxRevives
+            game.runReview = []
+            if (game.view.soundtrack.readyState) game.view.soundtrack.currentTime = 0
+            this.startFifth()
         }
 
         box(ctx, color, x, y, w, h) {
@@ -1311,6 +1538,14 @@
             if (part.ledge) {
                 this.box(ctx, '#303037', part.x, part.y, part.w, part.h)
                 this.drawDeck(ctx, part)
+                if (part.catwalk) {
+                    const { x, y, w } = part
+                    this.box(ctx, '#a97a53', x + 4, y - 25, w - 8, 3)
+                    this.box(ctx, '#5e5350', x + 4, y - 13, w - 8, 2)
+                    for (let post = x + 5; post <= x + w - 8; post += 34) {
+                        this.box(ctx, '#715d53', post, y - 25, 3, 25)
+                    }
+                }
                 return
             }
             this.box(ctx, '#262a32', part.x, part.y, part.w, part.h)
@@ -1340,22 +1575,28 @@
                 this.box(ctx, '#49373b', rail.x + 11, rail.top, 4, rail.bottom - rail.top)
                 for (let y = rail.top + 9; y < rail.bottom; y += 15) this.box(ctx, '#a18272', rail.x - 12, y, 24, 3)
             }
+            const group = this.relayGroup
             for (let i = 0; i < relays.length; i++) {
                 const node = relays[i]
                 if (!this.visible(node.x, node.y)) continue
                 const on = Boolean(this.relayMask & (1 << i))
+                const locked = node.group > group
                 this.box(ctx, '#142432', node.x - 20, node.y - 19, 40, 40)
                 this.box(ctx, '#435d6a', node.x - 16, node.y - 17, 32, 34)
-                this.box(ctx, on ? mint : amber, node.x - 10, node.y - 10, 20, 10)
+                this.box(ctx, on ? mint : locked ? '#536171' : amber, node.x - 10, node.y - 10, 20, 10)
                 this.box(ctx, '#182734', node.x - 9, node.y + 5, 18, 7)
-                this.label(ctx, `${node.name}${on ? '已接通' : ''}`, node.x, node.y - 29, on ? mint : amber, 14)
+                const caption = on ? `${node.name}已接通` : locked ? `${node.name}未解锁` : node.name
+                this.label(ctx, caption, node.x, node.y - 29, on ? mint : locked ? '#9eacb7' : amber, 14)
             }
-            if (this.gateClosed() && this.visible(maze.gate.x, maze.gate.y, maze.gate.w, maze.gate.h)) {
-                this.box(ctx, '#3c3542', maze.gate.x, maze.gate.y, maze.gate.w, maze.gate.h)
-                for (let x = maze.gate.x + 5; x < maze.gate.x + maze.gate.w - 4; x += 12) this.box(ctx, '#c98958', x, maze.gate.y + 4, 6, 5)
+            if (this.visible(windLog.x, windLog.y)) {
+                this.box(ctx, '#243540', windLog.x - 15, windLog.y - 10, 30, 26)
+                this.box(ctx, '#e3bf89', windLog.x - 8, windLog.y - 8, 16, 11)
+                this.box(ctx, '#8e6a55', windLog.x - 5, windLog.y - 4, 10, 2)
+                this.label(ctx, this.windLogRead ? '记录已读' : '风廊值班记录', windLog.x, windLog.y - 20,
+                    this.windLogRead ? mint : amber, 13)
             }
             if (!this.visible(portal.x, portal.y - 96, 0, 96)) return
-            const ready = this.relayMask === 3
+            const ready = this.relaysReady
             const color = ready ? violet : '#697285'
             ctx.save()
             ctx.beginPath()
@@ -1379,7 +1620,26 @@
 
         drawBossHazard(ctx, hazard, live) {
             ctx.save()
-            if (hazard.kind === 'groundBurst') {
+            if (hazard.kind === 'blade') {
+                const { originX, turnX, color, radius } = hazard
+                if (live) {
+                    const { x, y } = bladePosition(hazard)
+                    const trail = bladePosition(hazard, hazard.life + .10)
+                    this.line(ctx, trail.x, trail.y, x, y, color + '80', 8)
+                    ctx.translate(x, y)
+                    ctx.rotate((hazard.duration - hazard.life) * 14)
+                    ctx.beginPath()
+                    ctx.arc(0, 0, radius, -.85 * Math.PI, .65 * Math.PI)
+                    ctx.strokeStyle = color
+                    ctx.lineWidth = 5
+                    ctx.stroke()
+                    this.line(ctx, -radius + 2, 0, radius - 2, 0, '#fff6da', 3)
+                } else {
+                    this.line(ctx, originX, bladeOutboundY, turnX, bladeOutboundY, color, 5)
+                    this.line(ctx, turnX, bladeReturnY, originX, bladeReturnY, '#fff1c5', 3)
+                    this.line(ctx, turnX, bladeOutboundY, turnX, bladeReturnY, color, 4)
+                }
+            } else if (hazard.kind === 'groundBurst') {
                 const { radius, color } = hazard
                 for (const { x, y } of hazard.centers) {
                     ctx.beginPath()
@@ -1413,8 +1673,8 @@
                         this.box(ctx, '#a5eee7', x - 18, y - 20, 36, 3)
                         this.box(ctx, '#a5eee7', x - 18, y + 17, 36, 3)
                     }
-                } else if (attack.kind === 'laser' || attack.kind === 'groundBurst') {
-                    this.drawBossHazard(ctx, bossHazard(attack, target), false)
+                } else if (attack.kind === 'laser' || attack.kind === 'groundBurst' || attack.kind === 'blade') {
+                    this.drawBossHazard(ctx, bossHazard(attack, target, enemy), false)
                 } else if (attack.kind === 'wings') {
                     for (const { origin, end } of wingLanes(enemy, target)) {
                         this.line(ctx, origin.x, origin.y, end.x, end.y, '#ffad8c', 2)
@@ -1425,11 +1685,6 @@
                         const from = ray(enemy, angle, 37)
                         const to = ray(enemy, angle, 83)
                         this.line(ctx, from.x, from.y, to.x, to.y, '#a5eee7', 3)
-                    }
-                } else if (attack.kind === 'cross') {
-                    for (const source of crossOrigins) {
-                        this.line(ctx, source.x, source.y, target.x, target.y, '#ffad8c', 3)
-                        this.box(ctx, '#ffdaae', source.x - 4, source.y - 4, 8, 8)
                     }
                 } else if (attack.kind === 'fan') {
                     const angle = Math.atan2(target.y - enemy.y, target.x - enemy.x)
@@ -1466,7 +1721,7 @@
             for (const side of [-1, 1]) {
                 const rotor = x + side * wing
                 scenery.polygon('#39454e', [[x, y - 13], [rotor, y - 18], [rotor + side * 8, y - 2],
-                [rotor, y + 8], [x, y + 16]])
+                    [rotor, y + 8], [x, y + 16]])
                 this.box(ctx, '#8f4d53', rotor - 13, y - 13, 26, 15)
                 this.box(ctx, '#c98d78', rotor - 16, y - 14, 32, 4)
                 this.box(ctx, '#263e57', rotor - 10, y + 7, 20, 10)
@@ -1474,7 +1729,7 @@
                 this.box(ctx, '#cef4ff', rotor - 3, y + 16, 6, thrust - 3)
             }
             scenery.polygon('#56343e', [[x - 32, y - 13], [x - 18, y - 24], [x + 22, y - 24],
-            [x + 33, y - 8], [x + 22, y + 19], [x - 23, y + 19]])
+                [x + 33, y - 8], [x + 22, y + 19], [x - 23, y + 19]])
             this.box(ctx, hit ? '#ffdbcb' : '#bf6662', x - 18, y - 21, 39, 5)
             this.box(ctx, '#192b3d', x - 17, y - 10, 34, 22)
             this.box(ctx, exposed ? mint : warning ? amber : violet, x - 12, y - 6, 24, 14)
@@ -1602,20 +1857,47 @@
             if (this.inArena) return
             for (const item of this.explorationPickups) {
                 if (this.taken.has(item.id) || !visibleHere(item)) continue
-                const y = item.y + (this.game.view.reduceMotion.matches ? 0 : Math.sin(time * 5) * 4)
-                this.box(ctx, '#11222b', item.x - 17, y - 12, 34, 24)
-                this.box(ctx, item.color, item.x - 17, y - 12, 34, 3)
-                if (item.id === maintenancePass.id) {
-                    this.box(ctx, '#ffd28a', item.x - 9, y - 5, 18, 12)
-                    this.box(ctx, '#916348', item.x - 6, y - 1, 12, 2)
-                    this.box(ctx, '#916348', item.x - 6, y + 3, 6, 2)
-                } else {
-                    const x = item.x
-                    renderer.scenery.polygon('#318bc2', [[x - 9, y - 7], [x + 9, y - 7],
-                    [x + 7, y + 3], [x, y + 9], [x - 7, y + 3]])
-                    this.box(ctx, item.color, x - 4, y - 4, 8, 5)
+                const { kind, x } = item
+                const { name, color, amount } = explorationGear[kind]
+                if (kind === 'ammo' || kind === 'shield') {
+                    this.drawSupply(ctx, item, time)
+                    const y = item.y + Math.sin(time * 4) * 4 - 18
+                    this.pickupCaption(ctx, kind === 'ammo' ? `${name} ×${amount}` : name, x, y, color)
+                    continue
                 }
-                this.pickupCaption(ctx, item.name, item.x, y - 20, item.color)
+                if (kind === 'weapon' || kind === 'guard' || kind === 'slow') {
+                    this.drawGear(ctx, item, time)
+                    continue
+                }
+                const y = item.y + (this.game.view.reduceMotion.matches ? 0 : Math.sin(time * 5) * 4)
+                this.box(ctx, '#11222b', x - 17, y - 12, 34, 24)
+                this.box(ctx, color, x - 17, y - 12, 34, 3)
+                if (kind === 'pulse') {
+                    renderer.scenery.polygon('#318bc2', [[x - 9, y - 7], [x + 9, y - 7],
+                        [x + 7, y + 3], [x, y + 9], [x - 7, y + 3]])
+                    this.box(ctx, color, x - 4, y - 4, 8, 5)
+                } else if (kind === 'flash') {
+                    renderer.scenery.polygon(color, [[x - 2, y - 8], [x + 6, y - 8], [x + 2, y - 1],
+                        [x + 8, y - 1], [x - 3, y + 10], [x - 1, y + 3], [x - 7, y + 3]])
+                } else {
+                    for (const offset of [-7, 1]) {
+                        this.box(ctx, color, x + offset, y - 6, 5, 13)
+                        this.box(ctx, '#5c3448', x + offset + 1, y + 2, 3, 3)
+                    }
+                }
+                this.pickupCaption(ctx, name, x, y - 20, color)
+            }
+        }
+
+        drawExplorationEffects(ctx) {
+            const effects = []
+            if (this.flashTime > 0) effects.push(['flash', `${Math.ceil(this.flashTime)} 秒`])
+            if (this.echoRounds > 0) effects.push(['echo', `${this.echoRounds} 发`])
+            for (const [index, [kind, status]] of effects.entries()) {
+                const { name, color } = explorationGear[kind]
+                const x = 16 + index * 132
+                this.box(ctx, '#14232cd9', x, screenHeight - 31, 125, 21)
+                this.label(ctx, `${name} · ${status}`, x + 8, screenHeight - 16, color, 12, 'left')
             }
         }
 
@@ -1730,11 +2012,21 @@
         }
 
         drawTaskPanel(ctx, bar) {
-            const rows = this.inArena ? [{ title: '击败岳麓回授机', done: this.game.bossDone }]
-                : relays.map(({ name }, index) => ({ title: `接通${name}`, done: Boolean(this.relayMask & (1 << index)) }))
-            if (!this.inArena && this.relayMask === 3) {
-                rows.push({ title: '前往天线舱传送门' })
-                rows.push({ title: '拾取通行牌（可选）', done: this.taken.has(maintenancePass.id), optional: true })
+            const group = this.relayGroup
+            let rows
+            let title = `中继 ${this.relayCount}/${relays.length}`
+            if (this.inArena) {
+                rows = [{ title: '击败岳麓回授机', done: this.game.bossDone }]
+                title = '当前任务'
+            } else if (this.relaysReady) {
+                rows = [{ title: '前往天线舱传送门' }]
+            } else {
+                const current = relayGroups[group]
+                title += ` · ${current.name}`
+                rows = current.nodes.map(({ name }, offset) => ({
+                    title: `接通${name}`,
+                    done: Boolean(this.relayMask & (1 << (group * relaysPerGroup + offset)))
+                }))
             }
 
             const w = 166
@@ -1746,10 +2038,10 @@
             this.box(ctx, '#0d1a23', x, y, w, h)
             this.box(ctx, '#708f99', x, y, w, 1)
             ctx.restore()
-            this.label(ctx, '当前任务', x + 11, y + 19, '#b6d0d7', 12, 'left')
+            this.label(ctx, title, x + 11, y + 19, '#b6d0d7', 12, 'left')
             for (const [index, task] of rows.entries()) {
                 const baseline = y + 39 + index * 21
-                const color = task.done ? mint : task.optional ? maintenancePass.color : '#fff1d5'
+                const color = task.done ? mint : '#fff1d5'
                 this.label(ctx, task.done ? '✓' : '□', x + 16, baseline, color, 13)
                 this.label(ctx, task.title, x + 28, baseline, color, 13, 'left')
             }
@@ -1792,16 +2084,16 @@
                     y = clamp(anchorY + (alongHorizontal ? 0 : offset), top, bottom)
                     const right = (y < hud.bottom + 35 ? hud.x : width) - captionMargin
                     x = clamp(anchorX + (alongHorizontal ? offset * 1.8 : 0), captionMargin, right)
-                    captionY = y < 172 ? y + 29 : y - 19
-                    const bounds = {
-                        left: x - halfCaption - 2, right: x + halfCaption + 2,
-                        top: Math.min(y - 13, captionY - 13), bottom: Math.max(y + 13, captionY + 4)
-                    }
+                    const textY = y < 172 ? y + 29 : y - 19
+                    const bounds = { left: x - halfCaption - 2, right: x + halfCaption + 2,
+                        top: Math.min(y - 13, textY - 13), bottom: Math.max(y + 13, textY + 4) }
                     if (free(bounds)) {
                         placed.push(bounds)
+                        captionY = textY
                         break
                     }
                 }
+                if (captionY === undefined) return
                 this.pickupCaption(ctx, caption, x, captionY, target.color)
             }
 
@@ -1829,13 +2121,16 @@
         drawObjectiveArrows(ctx, hud) {
             if (this.inArena) return
             const placed = []
-            for (const [index, relay] of relays.entries()) {
-                if (!(this.relayMask & (1 << index))) this.drawObjectiveArrow(ctx, hud, relay, relay.name, placed)
+            if (!this.relaysReady) {
+                const p = this.game.player
+                const distance = relay => Math.hypot(relay.x - p.x, relay.y - p.y)
+                const group = this.relayGroup
+                const remaining = relays.filter((_, index) => this.relayAvailable(index, group))
+                    .sort((a, b) => distance(a) - distance(b))
+                for (const relay of remaining) this.drawObjectiveArrow(ctx, hud, relay, relay.name, placed)
+                return
             }
-            if (this.relayMask !== 3) return
             this.drawObjectiveArrow(ctx, hud, portalMarker, '天线舱传送门', placed)
-            const pass = this.explorationPickups.find(item => item.id === maintenancePass.id)
-            if (pass && !this.taken.has(pass.id)) this.drawObjectiveArrow(ctx, hud, pass, '通行牌', placed)
         }
 
         drawPulseShield(ctx, player) {
@@ -1845,7 +2140,7 @@
             ctx.ellipse(player.x, player.y - 25 + prone * 11, 25 + prone * 14, 30 - prone * 12, 0, 0, Math.PI * 2)
             ctx.fillStyle = '#349cff35'
             ctx.fill()
-            ctx.strokeStyle = pulseShield.color
+            ctx.strokeStyle = explorationGear.pulse.color
             ctx.lineWidth = 2
             ctx.stroke()
             ctx.restore()
@@ -1857,9 +2152,9 @@
                 if (!this.visible(x, y, w, h)) continue
                 const base = y + h
                 scenery.polygon(color, [[x, y + 58], [x + 71, y], [x + w - 100, y + 26],
-                [x + w, y + 104], [x + w, base - 72], [x + w - 94, base], [x, base - 24]])
+                    [x + w, y + 104], [x + w, base - 72], [x + w - 94, base], [x, base - 24]])
                 scenery.polygon(inner, [[x + 26, y + 82], [x + 83, y + 31], [x + w - 106, y + 58],
-                [x + w - 23, y + 136], [x + w - 23, base - 93], [x + w - 106, base - 27], [x + 26, base - 49]])
+                    [x + w - 23, y + 136], [x + w - 23, base - 93], [x + w - 106, base - 27], [x + 26, base - 49]])
                 this.line(ctx, x + 74, y + 31, x + w - 101, y + 55, beam, 6)
                 for (const offset of lights) {
                     const px = x + offset
@@ -1869,7 +2164,7 @@
                     this.box(ctx, '#303037', px - 23, lamp - 8, 46, 10)
                     this.box(ctx, '#c98958', px - 17, lamp + 2, 34, 4)
                     scenery.polygon('#e9a16f19', [[px - 17, lamp + 6], [px + 17, lamp + 6],
-                    [px + 66, lamp + 180], [px - 66, lamp + 180]])
+                        [px + 66, lamp + 180], [px - 66, lamp + 180]])
                     if (!this.game.view.reduceMotion.matches) {
                         const drift = (time * 9 + offset) % 67
                         this.box(ctx, '#f4be7964', px - 31 + drift, lamp + 97, 3, 2)
@@ -2040,28 +2335,39 @@
             this.drawWorldActors(ctx, time)
             for (const hazard of this.bossHazards) this.drawBossHazard(ctx, hazard, true)
             if (this.story?.kind === 'transform') this.drawTransformation(ctx)
-            this.game.mods.paint('world', { ctx, width: this.game.width, height: screenHeight, cameraLeft: this.cameraX, time })
+            this.game.mods.paint('world', { ctx, width: this.game.width, height: screenHeight, cameraLeft: this.cameraX, cameraTop: this.cameraY, time })
             ctx.restore()
             if (this.game.mode === 'playing' || this.game.mode === 'paused') {
                 const bar = this.drawVerticalProgress(ctx)
                 const tasks = this.drawTaskPanel(ctx, bar)
                 this.drawObjectiveArrows(ctx, { x: tasks.x, bottom: Math.max(tasks.y + tasks.h, bar.y + bar.h) })
+                this.drawExplorationEffects(ctx)
             }
             this.drawCutscene(ctx)
         }
 
+        // ---------------------------------------------------------------
         // Robots: the maze replaces the stock AI with its own per-type step
+        // ---------------------------------------------------------------
 
         configureEnemy(enemy, spec = robots[enemy.id]) {
             if (!spec) return
             const nativeFire = enemy.maze?.nativeFire ?? enemy.fireAt
             enemy.maze = { spec, warm: 0, target: null, skill: null, nextAttack: 0, nativeFire }
             if (spec.support) {
-                enemy.patrolThreat = this.supportDroneThreat
+                enemy.cooldown /= supportDroneRate
+                const updatePatrol = enemy.updatePatrol
+                enemy.updatePatrol = function (delta, canStand) {
+                    const tickingCooldown = this.cooldown - delta
+                    updatePatrol.call(this, delta, canStand)
+                    // The native patrol resets the timer after firing.
+                    if (this.cooldown > tickingCooldown) this.cooldown /= supportDroneRate
+                }
                 return
             }
             if (enemy.type === 'boss') {
                 enemy.maze.form = 1
+                enemy.maze.basicSkillStreak = 0
                 enemy.maze.flightTime = 0
                 enemy.maze.flightDirection = -1
             }
@@ -2087,7 +2393,9 @@
             if (!this.isGuest) enemy.update = delta => this.stepRobot(enemy, delta)
         }
 
+        // ---------------------------------------------------------------
         // Co-op roles
+        // ---------------------------------------------------------------
 
         /** The host, or a player who has not opened a room, owns the world. */
         get isHost() {
@@ -2128,7 +2436,9 @@
             return list.reduce((best, player) => Math.abs(player.x - x) < Math.abs(best.x - x) ? player : best)
         }
 
+        // ---------------------------------------------------------------
         // Mounting: solo, host and guest all end up in the same session
+        // ---------------------------------------------------------------
 
         mount() {
             if (!this.undo) this.install()
@@ -2185,40 +2495,103 @@
             this.game.hud.update()
         }
 
+        // ---------------------------------------------------------------
         // Objectives: relays, the maintenance pass and the portal
+        // ---------------------------------------------------------------
 
         activateRelay(index) {
+            const group = this.relayGroup
+            if (this.inArena || !this.relayAvailable(index, group)) return
             const node = relays[index]
-            if (!node || this.inArena || this.relayMask & (1 << index)) return
             this.relayMask |= 1 << index
-            if (this.relayMask === 3) this.dropPass(node)
             this.context.spawnBurst(node.x, node.y, mint, 23)
             this.game.audio.tone(83, .33, .062, 'triangle')
-            this.announce(this.relayMask === 3
-                ? '两处中继已接通 · 顶层传送门解锁'
-                : `${node.name}已接通 · 还差一处中继`, 3.2)
+            if (this.relaysReady) {
+                this.announce('六处中继已接通 · 顶层传送门解锁', 3.2)
+            } else if (group !== this.relayGroup) {
+                this.announce(`${relayGroups[group].name}完成 · ${relayGroups[this.relayGroup].name}已通电`, 3.2)
+            } else {
+                this.announce(`${node.name}已接通 · ${this.relayCount}/${relays.length}`, 3.2)
+            }
         }
 
-        /** The pass spawns in one of the side rooms, away from the relay just used. */
-        dropPass(anchor) {
-            const choices = passSpawns.filter(({ x }) => Math.abs(x - anchor.x) > 80)
-            const spawn = choices[Math.floor(Math.random() * choices.length)] ?? passSpawns[0]
-            this.explorationPickups.push({ ...maintenancePass, ...spawn })
+        canCollectExploration(kind) {
+            if (kind === 'shield') return this.game.player.hp < shieldCells
+            if (kind === 'pulse') return !this.shieldCharged
+            if (kind === 'flash') return this.flashTime === 0
+            if (kind === 'echo') return this.echoRounds === 0
+            if (kind === 'guard') return !this.game.guard
+            return true
         }
 
-        hostTake(id) {
+        collectExplorationPickup() {
+            const p = this.game.player
+            const item = this.explorationPickups.find(pickup => !this.taken.has(pickup.id)
+                && Math.abs(p.x - pickup.x) <= 24 && Math.abs(p.y - 22 - pickup.y) <= 27
+                && this.canCollectExploration(pickup.kind))
+            if (!item) return
+            const playerId = this.game.net.id
+            if (!this.isGuest) {
+                this.hostTake(item.id, playerId)
+                return
+            }
+            if (this.game.levelRunTime < (this.pendingTakes.get(item.id)?.retryAt ?? 0)) return
+            this.pendingTakes.set(item.id, { item, retryAt: this.game.levelRunTime + .24 })
+            this.link.request({ op: 'take', id: item.id, playerId })
+        }
+
+        hostTake(id, playerId) {
+            if (this.inArena || typeof playerId !== 'string' || !playerId) return
             const item = this.explorationPickups.find(entry => entry.id === id)
             if (!item || this.taken.has(id)) return
-            this.taken.add(id)
-            this.context.spawnBurst(item.x, item.y, item.color, 18)
-            this.game.audio.tone(85, .24, .07, 'triangle')
-            if (id === maintenancePass.id) this.announce('检修通行牌已拾取 · 吊机竖井的检修闸开启', 3.6)
+            this.taken.set(id, playerId)
+            if (playerId === this.game.net.id) this.applyExplorationPickup(item)
+            else this.context.spawnBurst(item.x, item.y, explorationGear[item.kind].color, 18)
         }
 
-        /** One player's shield charge: never shared, each body carries its own. */
-        grantShield() {
-            this.shieldCharged = true
-            this.game.director.notice('蓝脉护罩已开启 · 可抵挡一次伤害', 3.6)
+        applyExplorationPickup(item) {
+            const { kind, x, y } = item
+            const { name, color, amount } = explorationGear[kind]
+            let notice = name
+            switch (kind) {
+                case 'ammo':
+                    this.context.addAmmo(amount)
+                    notice += ` ×${amount}`
+                    break
+                case 'shield':
+                    this.context.addShield(amount)
+                    notice += ' · 恢复一格护盾'
+                    break
+                case 'pulse':
+                    this.shieldCharged = true
+                    notice += ' · 抵挡下一次伤害'
+                    break
+                case 'flash':
+                    this.flashTime = amount
+                    notice += ` · ${amount} 秒内跑动和攀爬提速 30%`
+                    break
+                case 'echo':
+                    this.echoRounds = amount
+                    if (this.game.player.ammo === 0) this.context.addAmmo(1)
+                    notice += ` · ${amount} 次步枪射击提速并返还弹药`
+                    break
+                case 'weapon':
+                    this.context.addSpecialAmmo(amount)
+                    notice = `${this.game.level.special?.label ?? name} · ${amount} 发`
+                    break
+                case 'guard':
+                    this.game.guard = true
+                    notice += ' · 可举盾挡敌弹'
+                    break
+                case 'slow':
+                    this.context.slowTime(amount)
+                    notice += ` · 敌弹减速 ${amount} 秒`
+                    break
+            }
+            this.context.spawnBurst(x, y, color, 18)
+            this.game.audio.tone(85, .24, .07, 'triangle')
+            this.game.director.notice(notice, 3)
+            this.game.events.emit('pickup:collect', kind, amount)
         }
 
         /** Banner the whole room should read. */
@@ -2231,31 +2604,19 @@
         guestInteract() {
             const p = this.game.player
             if (p.dead || this.inArena) return
-            for (let i = 0; i < relays.length; i++) {
-                const node = relays[i]
-                if (this.relayMask & (1 << i)) continue
-                if (Math.abs(p.x - node.x) > 40 || Math.abs(p.y - node.y - 22) > 28) continue
-                this.relayMask |= 1 << i
-                this.link.request({ op: 'relay', i })
+            if (this.game.levelRunTime >= this.nextRelayRequestAt) {
+                const index = this.touchedRelay()
+                if (index >= 0) {
+                    this.nextRelayRequestAt = this.game.levelRunTime + .2
+                    this.link.request({ op: 'relay', i: index })
+                }
             }
-            for (const item of this.explorationPickups) {
-                const isPass = item.id === maintenancePass.id
-                if (!isPass && this.shieldCharged) continue
-                if (this.taken.has(item.id)) continue
-                if (Math.abs(p.x - item.x) > 24 || Math.abs(p.y - 22 - item.y) > 27) continue
-                this.taken.add(item.id)
-                this.pendingTakes.add(item.id)
-                this.context.spawnBurst(item.x, item.y, item.color, 18)
-                this.game.audio.tone(85, .24, .07, 'triangle')
-                this.link.request({ op: 'take', id: item.id })
-                if (isPass) this.game.director.notice('拾取检修通行牌 · 吊机竖井的检修闸已开启', 3.6)
-                else this.grantShield()
-            }
+            this.collectExplorationPickup()
             const nearPortal = Math.abs(p.x - portal.x) < 37 && Math.abs(p.y - portal.y) < 44
-            if (nearPortal && this.relayMask === 3) this.link.request({ op: 'portal' })
+            if (nearPortal && this.relaysReady) this.link.request({ op: 'portal' })
             else if (nearPortal && !this.portalWarned) {
                 this.portalWarned = true
-                this.game.director.notice('还需接通东翼与旧实验室的中继。', 2.8)
+                this.game.director.notice(`还需接通 ${relays.length - this.relayCount} 处中继。`, 2.8)
             }
             if (!nearPortal) this.portalWarned = false
         }
@@ -2287,7 +2648,9 @@
             this.game.shots = this.game.shots.filter(shot => shot.life > 0)
         }
 
+        // ---------------------------------------------------------------
         // Replication payloads
+        // ---------------------------------------------------------------
 
         /** Robot details the shared snapshot cannot carry: aims, forms, skills. */
         botExtras() {
@@ -2325,6 +2688,10 @@
                 kind: hazard.kind,
                 lanes: hazard.lanes,
                 centers: hazard.centers,
+                originX: hazard.originX,
+                turnX: hazard.turnX,
+                travelTime: hazard.travelTime,
+                duration: hazard.duration,
                 width: hazard.width,
                 radius: hazard.radius,
                 color: hazard.color,
@@ -2342,10 +2709,11 @@
                 section: this.game.sectionIndex,
                 arena: this.inArena,
                 relays: this.relayMask,
+                windLogRead: this.windLogRead,
                 taken: [...this.taken],
                 pickups: this.explorationPickups
                     .filter(item => !this.taken.has(item.id))
-                    .map(item => ({ id: item.id, name: item.name, color: item.color, x: Math.round(item.x), y: Math.round(item.y) })),
+                    .map(({ id, kind, x, y }) => ({ id, kind, x, y })),
                 hazards: this.hazardState(),
                 bots: this.botExtras(),
                 awards: this.game.clearAwards ? { ...this.game.clearAwards } : null,
@@ -2363,19 +2731,30 @@
 
         applyState(state) {
             if (!this.active() || state.level !== fifth) return
-            this.relayMask = state.relays | 0
-            const taken = new Set(state.taken ?? [])
-            for (const id of this.pendingTakes) {
-                if (taken.has(id)) this.pendingTakes.delete(id)
-                else taken.add(id)
+            if ((state.relays & allRelays) !== this.relayMask) this.nextRelayRequestAt = 0
+            this.relayMask = state.relays & allRelays
+            this.windLogRead = Boolean(state.windLogRead)
+            const taken = new Map(state.taken ?? [])
+            for (const [id, { item }] of this.pendingTakes) {
+                if (!taken.has(id)) continue
+                this.pendingTakes.delete(id)
+                if (taken.get(id) === this.game.net.id) this.applyExplorationPickup(item)
             }
             this.taken = taken
             this.explorationPickups = (state.pickups ?? []).map(item => ({ ...item }))
             this.syncHazards(state.hazards)
             this.syncBots(state.bots)
             if (state.awards) this.game.clearAwards = { ...state.awards }
-            if (state.section !== this.syncSection) this.enterSection(state.section)
-            else this.inArena = Boolean(state.arena)
+            const section = sections[state.section]
+            if (section && state.section !== this.syncSection) {
+                if (this.syncSection < 0 || Boolean(section.arena) !== this.inArena) {
+                    this.enterSection(state.section)
+                } else {
+                    this.syncSection = state.section
+                    this.game.sectionIndex = state.section
+                    this.game.checkpoint.index = state.section
+                }
+            }
             this.syncStory(state.story)
         }
 
@@ -2423,12 +2802,16 @@
         /** Host: apply an action a guest asked for. */
         applyCommand(command) {
             if (!this.active() || !this.isHost) return
-            if (command.op === 'relay') this.activateRelay(command.i | 0)
-            else if (command.op === 'take') this.hostTake(String(command.id))
-            else if (command.op === 'portal' && this.relayMask === 3 && !this.inArena) this.startPortal()
+            if (command.op === 'relay') this.activateRelay(command.i)
+            else if (command.op === 'take' && command.playerId !== this.game.net.id) {
+                this.hostTake(command.id, command.playerId)
+            }
+            else if (command.op === 'portal') this.startPortal()
         }
 
+        // ---------------------------------------------------------------
         // Overrides installed on the live game objects
+        // ---------------------------------------------------------------
 
         install() {
             if (this.undo) return
@@ -2489,8 +2872,15 @@
             })
             wrap(game, 'resetWorld', function (original, index = 0) {
                 const result = original.call(this, index)
-                if (session.active()) session.setBody(index)
+                if (session.active()) {
+                    session.restorePickupCheckpoint()
+                    session.setBody(index)
+                }
                 return result
+            })
+            wrap(game, 'applyNetPickups', function (original, supplies, gear, rocket) {
+                original.call(this, supplies, gear, rocket)
+                if (session.active() && session.isGuest) session.syncArenaAmmo(supplies)
             })
             wrap(game, 'updatePlaying', function (original, delta) {
                 if (!session.active()) return original.call(this, delta)
@@ -2524,7 +2914,7 @@
                     return original.call(this, cause, source, impactX)
                 }
                 session.shieldCharged = false
-                session.context.spawnBurst(this.x, this.y - (this.prone ? 13 : 24), pulseShield.color, 18)
+                session.context.spawnBurst(this.x, this.y - (this.prone ? 13 : 24), explorationGear.pulse.color, 18)
                 game.playCombatCue('shieldBlock')
                 game.director.notice('蓝脉护罩已挡下一次伤害', 1.5)
             })
@@ -2583,8 +2973,17 @@
             this.story = null
             this.pointer = null
             this.syncSection = -1
+            this.nextRelayRequestAt = 0
             this.mounted = false
             this.bossHazards = []
+            this.takenArenaAmmo.clear()
+            this.taken.clear()
+            this.pendingTakes.clear()
+            this.explorationPickups = []
+            this.shieldCharged = false
+            this.flashTime = 0
+            this.echoRounds = 0
+            this.pickupCheckpoint = null
         }
 
         whenMode(mode) {
@@ -2593,6 +2992,16 @@
 
         bindNet() {
             this.context.on('net:message', (_, channel, data) => this.link.receive(channel, data))
+            this.context.on('player:fire', (_, kind) => {
+                if (kind !== 'rifle' || !this.active() || this.game.mode !== 'playing' || this.echoRounds === 0) return
+                this.echoRounds--
+                this.context.addAmmo(1)
+                const p = this.game.player
+                p.cooldown = Math.min(p.cooldown, echoRifleCooldown)
+            })
+            this.context.on('pickup:taken', (_, kind, id) => {
+                if (kind === 'supply' && arenaAmmoSlot(id) >= 0 && this.active() && this.isGuest) this.takenArenaAmmo.add(id)
+            })
             this.context.on('net:open', () => {
                 if (this.link.isHost && this.active()) this.link.publish(snapshotRate)
             })
@@ -2711,6 +3120,11 @@
 
     function setup(context) {
         const session = new MazeSession(context)
+        session.game[windHallLink] = {
+            level,
+            get logRead() { return session.windLogRead },
+            releasePack() { session.context.replaceLevels(null) }
+        }
         return {
             levelStart(_, index) {
                 if (index < fifth && session.canEnterFifth()) session.install()

@@ -3,7 +3,7 @@
 
     const id = 'arithmetic-gates'
     const name = '算符弹门'
-    const version = '1.9.3'
+    const version = '1.11.1'
     const maxCount = 12
     const startingAmmoBonus = 20
     const firstLifeAmmoBonus = 17
@@ -25,6 +25,8 @@
     const upperCenterY = 320
     const impactRadius = 7
     const projectileHook = Symbol.for('yuelu.arithmetic-gates.projectile-hook')
+    const gateMap = Symbol.for('yuelu.arithmetic-gates.map')
+    const gateStep = Symbol.for('yuelu.arithmetic-gates.step')
 
     const signsByLevel = [
         ['+', '÷', '×', '+', '−', '÷', '+', '−'],
@@ -88,29 +90,31 @@
         return contact <= span ? start + contact : null
     }
 
-    function randomInt(min, max) {
-        return min + Math.floor(Math.random() * (max - min + 1))
+    function seededRandom(seed) {
+        return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
     }
 
-    function dealCampaign() {
+    function shuffleDigits(random = Math.random) {
         const deck = digitCopies.flatMap((copies, index) => Array(copies).fill(index + 2))
         for (let i = deck.length - 1; i > 0; i--) {
-            const j = randomInt(0, i)
+            const j = Math.floor(random() * (i + 1))
             const value = deck[i]
             deck[i] = deck[j]
             deck[j] = value
         }
 
-        return signsByLevel.map(signs => signs.map(operator => {
-            const angle = Math.random() * Math.PI * 2
-            // Linear sampling of the distance would crowd the centre.
-            const distance = regionRadius * Math.sqrt(Math.random())
-            const value = deck.pop()
-            return {
-                dx: Math.cos(angle) * distance, dy: Math.sin(angle) * distance,
-                value, operator
-            }
-        }))
+        return deck
+    }
+
+    function dealGate(operator, value, radius = regionRadius, random = Math.random) {
+        const angle = random() * Math.PI * 2
+        const distance = radius * Math.sqrt(random())
+        return { dx: Math.cos(angle) * distance, dy: Math.sin(angle) * distance, value, operator, radius }
+    }
+
+    function dealCampaign(random = Math.random) {
+        const deck = shuffleDigits(random)
+        return signsByLevel.map(signs => signs.map(operator => dealGate(operator, deck.pop(), regionRadius, random)))
     }
 
     function setup(context) {
@@ -124,9 +128,12 @@
         }
 
         let campaign = null
+        let campaignSeed = null
         let field = null
         let time = 0
         let detachFire = null
+        let detachNet = null
+        let detachHostStep = null
         let encounter = null
         let entryShield = null
         let shieldPending = false
@@ -135,6 +142,16 @@
 
         function solo() {
             return !context.net.connected && context.net.role !== 'host' && context.net.role !== 'guest'
+        }
+
+        const ownsShots = () => context.net.role !== 'guest'
+        const newSeed = () => Math.floor(Math.random() * 2 ** 32)
+
+        game[gateStep] = (delta, limit) => {
+            if (!field?.custom || field.level !== game.level || !game.mods.isActive(id)
+                || !ownsShots() || context.game.mode !== 'playing') return false
+            resolveProjectiles(delta, limit)
+            return true
         }
 
         function stopEntryShield() {
@@ -221,11 +238,12 @@
             game.enemies = game.enemies.filter(enemy => !ids.has(enemy.id))
             for (const enemy of game.enemies) {
                 // Native checkpoint enemies were constructed from the doubled table.
-                const fromCheckpoint = enemy.id < base.encounter.length && enemy.maxHp === level.encounter[enemy.id]?.[3]
+                const roomScale = enemy.coopHealthScale ?? 1
+                const fromCheckpoint = enemy.id < base.encounter.length && enemy.maxHp / roomScale === level.encounter[enemy.id]?.[3]
                 if (!scaled.has(enemy) && !fromCheckpoint) continue
                 const multiplier = healthMultiplier(enemy.type, index)
                 enemy.maxHp = Math.round(enemy.maxHp / multiplier * 100) / 100
-                enemy.hp = Math.ceil(enemy.hp / multiplier)
+                enemy.hp = Math.ceil(enemy.hp / (multiplier * roomScale)) * roomScale
             }
         }
 
@@ -392,17 +410,99 @@
                 const regionY = index % 2 === 0 ? lowerCenterY : upperCenterY
                 const centerX = firstCenterX + spacing * index
                 const x = centerX + placement.dx
-                const y = regionY + placement.dy
                 const bossArea = index >= layout.length - 2 || bossSites.some(([, siteX]) => Math.abs(siteX - x) <= bossGateRange)
                 const operator = bossArea ? ({ '−': '+', '÷': '×' }[placement.operator] ?? placement.operator) : placement.operator
-                return {
-                    ...placement, x, y, regionY, operator,
-                    label: `${operator}${placement.value}`, color: operator === '+' || operator === '×' ? positive : negative,
-                    top: y - 29, bottom: Math.min(ground - 2, y + 29),
-                    result: null, lastCue: -Infinity
-                }
+                return makeGate({ ...placement, operator }, centerX, regionY, ground)
             })
             return { gates, reversed: gates.slice().reverse() }
+        }
+
+        function makeGate(placement, centerX, regionY, floorY, halfHeight = 29) {
+            const { dx, dy, operator, value } = placement
+            const x = centerX + dx
+            const y = regionY + dy
+            return {
+                ...placement, x, y, regionY,
+                label: `${operator}${value}`, color: operator === '+' || operator === '×' ? positive : negative,
+                top: y - halfHeight, bottom: Math.min(floorY - 2, y + halfHeight),
+                result: null, lastCue: -Infinity
+            }
+        }
+
+        function buildCustomField(anchors, random = Math.random) {
+            let digits = []
+            const gates = anchors.map(({ x, y, floorY, operator, radius, halfHeight }) => {
+                if (!digits.length) digits = shuffleDigits(random)
+                return makeGate(dealGate(operator, digits.pop(), radius, random), x, y, floorY, halfHeight)
+            }).sort((a, b) => a.x - b.x)
+            return { custom: true, level: game.level, gates, reversed: gates.slice().reverse() }
+        }
+
+        function buildRoomField(index, seed, layout) {
+            const anchors = game.level[gateMap]
+            const random = seed === null ? Math.random : seededRandom(seed)
+            const live = anchors ? buildCustomField(anchors, random)
+                : buildField(layout ?? dealCampaign(random)[index] ?? [])
+            return { ...live, seed, index, level: game.level }
+        }
+
+        function bindNetwork() {
+            if (detachNet) return
+            const net = game.net
+            const snapshot = net.snapshot
+            const applyWorld = game.applyNetWorld
+            const peerFire = game.applyPeerFire
+            function gateSnapshot(...args) {
+                const world = snapshot.apply(this, args)
+                if (field && field.seed !== null) {
+                    const cues = field.gates.flatMap(({ result }, index) =>
+                        result?.until > time ? [[index, result.before, result.count]] : [])
+                    world.arithmeticGates = { seed: field.seed, cues }
+                }
+                return world
+            }
+            function adoptGates(world) {
+                const result = applyWorld.call(this, world)
+                if (!this.net.isClient || this.levelIndex !== world.level) return result
+                const remote = world.arithmeticGates
+                if (!Number.isInteger(remote?.seed) || remote.seed < 0 || remote.seed >= 2 ** 32) {
+                    field = null
+                    return result
+                }
+                if (!field || field.index !== world.level || field.seed !== remote.seed || field.level !== this.level) {
+                    field = buildRoomField(world.level, remote.seed)
+                }
+                for (const entry of Array.isArray(remote.cues) ? remote.cues : []) {
+                    const [index, before, count] = entry
+                    if (field.gates[index]) field.gates[index].result = { before, count, until: time + .18 }
+                }
+                return result
+            }
+            function trackPeerRounds(command) {
+                const start = this.shots.length
+                const result = peerFire.call(this, command)
+                if (!ownsShots() || !field?.gates.length || this.mode !== 'playing') return result
+                const incoming = this.shots.slice(start, start + command.shots.length)
+                for (let i = 0; i < incoming.length;) {
+                    const shot = incoming[i]
+                    let end = i + 1
+                    if (shot.weapon === 'scatter') {
+                        while (end < i + 5 && incoming[end]?.weapon === 'scatter') end++
+                    }
+                    if (!shot.rocket) trackVolley(incoming.slice(i, end))
+                    i = end
+                }
+                return result
+            }
+            net.snapshot = gateSnapshot
+            game.applyNetWorld = adoptGates
+            game.applyPeerFire = trackPeerRounds
+            detachNet = () => {
+                if (net.snapshot === gateSnapshot) net.snapshot = snapshot
+                if (game.applyNetWorld === adoptGates) game.applyNetWorld = applyWorld
+                if (game.applyPeerFire === trackPeerRounds) game.applyPeerFire = peerFire
+                detachNet = null
+            }
         }
 
         function showResult(gate, before, count, y) {
@@ -447,10 +547,13 @@
             }
         }
 
-        function resolveProjectiles(delta) {
+        function resolveProjectiles(delta, limit) {
             if (delta <= 0) return
             const shots = game.shots.filter(shot => shot.life > 0 && !shot.mirror)
-            if (!shots.some(shot => shot.hostile) || !shots.some(shot => !shot.hostile)) return
+            for (const shot of shots) {
+                if (shot.echoDouble && !shot.hostile && !shot.rocket && !trackedShots.has(shot)) trackVolley([shot])
+            }
+            if (!shots.some(shot => !shot.hostile) || (!limit && !shots.some(shot => shot.hostile))) return
 
             const friendly = []
             const hostile = []
@@ -462,20 +565,24 @@
                 const step = shot.hostile && game.slowTime > 0 ? delta * .6 : delta
                 const dx = shot.velocity.x * step
                 const dy = shot.velocity.y * step
-                const span = Math.min(1 - start, shot.life / step)
+                const stop = limit ? limit(shot, dx, dy) : Infinity
+                const span = Math.min(1 - start, shot.life / step, stop)
                 const family = trackedShots.get(shot)
-                const gateHit = family && family.field === field
+                const gateHit = span > 0 && family && family.field === field
                     ? firstGate(family, shot.x, shot.y, shot.x + dx * span, shot.y + dy * span) : null
                 const track = { shot, x: shot.x, y: shot.y, dx, dy, start, end: start + span }
-                if (gateHit && shot.life - step * span * gateHit.at > 0) {
+                if (gateHit && (!limit || span * gateHit.at < stop) && shot.life - step * span * gateHit.at > 0) {
                     track.end = start + span * gateHit.at
                     events.push({ ...gateHit, at: track.end, family, track })
                 }
+                // Stage hazards and special projectiles keep their own collision rules.
+                if (limit && (shot.rocket || shot.wave || shot.towerLane ||
+                    (shot.weapon && shot.weapon !== 'wind-stinger') || shot.contacts)) return
                 const opposition = shot.hostile ? friendly : hostile
                 for (const other of opposition) {
                     if (other.shot.life <= 0) continue
                     const at = impactTime(track, other)
-                    if (at !== null) events.push({ at, track, other })
+                    if (at !== null && (!limit || at < track.end && at < other.end)) events.push({ at, track, other })
                 }
                 const ownSide = shot.hostile ? hostile : friendly
                 ownSide.push(track)
@@ -522,8 +629,8 @@
                 const beforeX = this.x
                 const beforeY = this.y
                 advance.call(this, step)
-                if (this.life <= 0 || family.field !== field || !solo() || context.game.mode !== 'playing') return
-                crossGates(this, family, beforeX, beforeY, step)
+                if (this.life <= 0 || family.field !== field || !ownsShots() || context.game.mode !== 'playing') return
+                if (!family.field.custom) crossGates(this, family, beforeX, beforeY, step)
             }
         }
 
@@ -542,7 +649,10 @@
                     weapon: shot.weapon, power: shot.power,
                     contacts: shot.contacts ? new Set(shot.contacts) : null
                 })
-                if (shot.echoDouble) pellet.echoDouble = true
+                if (shot.echoDouble) {
+                    pellet.echoDouble = true
+                    pellet.echoOwner = shot.echoOwner
+                }
                 // These pellets join the engine's current iteration. Their
                 // first update uses only the substep left after crossing.
                 attach(pellet, family, remainingStep)
@@ -591,21 +701,22 @@
         }
 
         function onFire(_, kind) {
-            if (!solo() || context.game.mode !== 'playing' || !field?.gates.length || (kind !== 'rifle' && kind !== 'special')) return
+            if (!ownsShots() || context.game.mode !== 'playing' || !field?.gates.length || (kind !== 'rifle' && kind !== 'special')) return
             const last = game.shots.at(-1)
             if (!last || last.hostile || last.rocket) return
             const count = kind === 'special' && last.weapon === 'scatter' ? 5 : 1
             trackVolley(game.shots.slice(-count))
         }
 
-        function draw({ ctx, cameraLeft, width }) {
-            if (!field || !solo() || context.game.mode !== 'playing') return
+        function draw({ ctx, cameraLeft, width, cameraTop = 0, height = 540 }) {
+            if (!field || context.game.mode !== 'playing') return
             ctx.save()
             ctx.textAlign = 'center'
             ctx.lineWidth = 1
             for (const gate of field.gates) {
-                const { x, y, regionY, top, bottom, color, label, result } = gate
+                const { x, y, regionY, radius, top, bottom, color, label, result } = gate
                 if (x < cameraLeft - 53 || x > cameraLeft + width + 53) continue
+                if (field.custom && (bottom < cameraTop - 24 || top > cameraTop + height + 24)) continue
                 const recentlyUsed = result && result.until > time
                 ctx.globalAlpha = recentlyUsed ? .25 : .11
                 ctx.fillStyle = color
@@ -623,7 +734,7 @@
                 ctx.fillStyle = color
                 ctx.fillText(label, x, y + 7)
                 if (recentlyUsed) {
-                    const resultY = regionY - regionRadius - 7
+                    const resultY = regionY - radius - 7
                     ctx.fillStyle = ink
                     ctx.fillRect(x - 37, resultY - 15, 74, 20)
                     ctx.fillStyle = color
@@ -653,10 +764,14 @@
             } else if (mode === 'playing') startEntryShield()
             if (mode !== 'title') return
             campaign = null
+            campaignSeed = null
             field = null
             shieldLevel = -1
             detachFire?.()
             detachFire = null
+            detachHostStep?.()
+            detachHostStep = null
+            detachNet?.()
         })
 
         return {
@@ -664,17 +779,29 @@
                 stopEntryShield()
                 shieldPending = false
                 removeEncounter()
-                if (solo()) {
+                detachHostStep?.()
+                detachHostStep = null
+                if (!solo()) bindNetwork()
+                if (ownsShots()) {
                     const newRun = index === 0 && ['title', 'won', 'failed'].includes(context.game.mode)
-                    if (!campaign || newRun) campaign = dealCampaign()
-                    if (newRun) {
+                    if (!campaign || newRun) {
+                        campaignSeed = solo() ? null : newSeed()
+                        campaign = dealCampaign(campaignSeed === null ? Math.random : seededRandom(campaignSeed))
+                    }
+                    if (newRun && solo()) {
                         shieldLevel = -1
                         context.addAmmo(startingAmmoBonus)
                         game.checkpoint.ammo += startingAmmoBonus
                     }
-                    field = buildField(campaign[index] ?? [])
-                    applyEncounter(index)
-                    shieldPending = shieldLevel !== index
+                    const seed = game.level[gateMap] && !solo() ? newSeed() : campaignSeed
+                    field = buildRoomField(index, seed, campaign[index] ?? [])
+                    if (!field.custom) {
+                        if (solo()) applyEncounter(index)
+                        else if (field.gates.length) detachHostStep = bindProjectileStep(delta => {
+                            if (field?.gates.length && context.game.mode === 'playing') resolveProjectiles(delta)
+                        })
+                    }
+                    shieldPending = solo() && shieldLevel !== index
                     startEntryShield()
                 } else {
                     campaign = null

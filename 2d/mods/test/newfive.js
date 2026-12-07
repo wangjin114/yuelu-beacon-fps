@@ -1,23 +1,30 @@
 /**
- * 五关军械库 —— 五个全新关卡直接顶掉原四关，加入四把新武器，并让武器在联机中完整同步。
+ * Five-level armoury: five new levels replace the shipped four, four new
+ * weapons join the fight, and every weapon stays in sync in co-op.
  *
- * 关卡：索引 0~4 五张完整数据表，全部复用原生敌种（target / walker / drone / boss /
- * warden），不引入新怪物类型。setup 调用 context.replaceLevels 把整包关卡换掉，
- * 关卡数量、下一关名字、最后一关判定、退场演出和首领节奏都随数据表生效，
- * 因此不需要再改写 ModHost.levelFor 或 Director 的原生判断。
+ * Levels: indexes 0-4 hold five complete data tables. Every enemy and boss
+ * reuses a native kind (target / walker / drone / boss / warden), so setup can
+ * call context.replaceLevels to swap the whole pack. Level count, next-level
+ * names, the final-level check, exit cinematics and boss cadence all follow
+ * the data tables; no ModHost.levelFor or Director internals need patching.
  *
- * 联机：房主是唯一世界权威。关卡替换和流程接管在两端用同一份数据安装；武器点由
- * 房主决定刷新与消耗，同伴请求拾取后由房主广播结果；新武器子弹借用原生 fire 通道，
- * 用 weapon 字段携带武器种类，房主重建子弹时补回弹道逻辑，之后照常随世界快照同步。
- * 玩家当前武器与余弹通过 MOD 数据通道广播，其他人头顶会显示武器标记。
+ * Co-op: the host is the only world authority. Both sides install the same
+ * level data; the host decides weapon-node spawns and consumption, broadcasts
+ * the result after a guest requests a pickup, and new bullets travel through
+ * the native fire channel with the weapon kind in the weapon field. The host
+ * rebuilds the bullets with their custom behaviour, and they sync with the
+ * normal world snapshot afterwards.
  *
- * 本文件是普通脚本，file:// 双击 index.html 也能由 <script> 标签载入。
+ * The current weapon and ammo of every player travel over the MOD data
+ * channel, so each other player sees a weapon tag above their head.
+ *
+ * This file is a classic script: a <script> tag can load it from file:// too.
  */
 ; (function () {
     'use strict'
 
-    const ID = 'newfive'
-    const VERSION = '1.1.0'
+    const ID = 'new-five'
+    const VERSION = '1.2.0'
     const GROUND = 443
     const RESPAWN_SECONDS = 12
     const CH_NODES = `${ID}/nodes`
@@ -25,14 +32,14 @@
     const CH_TAKEN = `${ID}/taken`
     const CH_EQUIP = `${ID}/equip`
     const CUSTOM_TYPES = ['prism', 'rail', 'seeker', 'nova']
-    ---
-        // 关卡：五张完整数据表，索引即关卡顺序；怪物与首领全部复用原生设计---
+    // Levels: five complete data tables, indexed by level order. Every enemy
+    // and boss reuses a native kind.
 
-        function threat(speed, rate, proneDelay, walkerRange, droneRange, walkerSpread, droneSpread, elite) {
-            const config = { speed, rate, proneDelay, walkerRange, droneRange, walkerSpread, droneSpread }
-            if (elite) config.eliteDroneSpread = elite
-            return config
-        }
+    function threat(speed, rate, proneDelay, walkerRange, droneRange, walkerSpread, droneSpread, elite) {
+        const config = { speed, rate, proneDelay, walkerRange, droneRange, walkerSpread, droneSpread }
+        if (elite) config.eliteDroneSpread = elite
+        return config
+    }
 
     function ending(duration, collapse, bursts) {
         const config = { duration, bursts }
@@ -44,7 +51,7 @@
         return { name, range, warning, rounds, exposure, downtime }
     }
 
-    // 每关退场演出的爆炸序列：[时间, x 偏移, 高度, 半径, 颜色]
+    // Exit demolition bursts per level: [time, x offset, height, radius, color].
     const ENDING_BURSTS = [
         [[.12, -74, 54, 59, '#ffb279'], [.50, 9, 76, 113, '#fb985c']],
         [[.16, 4, 156, 55, '#b6dfff'], [.48, 56, 98, 76, '#ffd68a']],
@@ -250,8 +257,7 @@
             receipt: '天穹终塔停机。五个关卡的信号全部归于安静。'
         }
     ]
-    ---
-    // 新武器与刷新点---
+    // New weapons and respawn nodes.
 
     const WEAPONS = [
         { name: '棱镜散射', short: '棱镜', color: '#ffd27a', ammo: 20, cooldown: .30, type: 'prism' },
@@ -260,7 +266,7 @@
         { name: '震荡榴弹', short: '榴弹', color: '#ff9b7a', ammo: 9, cooldown: .60, type: 'nova' }
     ]
 
-    // 每关的武器刷新点：[世界 x, 世界 y, 武器序号]
+    // Weapon nodes per level: [world x, world y, weapon index].
     const NODE_LAYOUTS = [
         [[540, 419, 0], [1760, 419, 1], [3060, 419, 2]],
         [[520, 419, 1], [2200, 419, 3], [3640, 419, 0]],
@@ -269,7 +275,8 @@
         [[480, 419, 0], [2020, 419, 1], [3560, 419, 2], [4680, 419, 3]]
     ]
 
-    // 原生 PANELS / STORIES 写死了四关，这里覆盖界面文案，避免界面还在报旧关卡名。
+    // Native PANELS / STORIES are hard coded for four levels; override the
+    // interface copy here so the screen never falls back to old level names.
     const STORY_OVERRIDES = [
         {
             title: '前锋出动', accent: '#ffbd82',
@@ -324,10 +331,9 @@
     ]
     const TITLE_TAG = '五关连续挑战'
     const TITLE_TEXT = '五个连续关卡，从校门突围打到天穹终塔。四把新武器与武器刷新点全程可用。'
-    ---
-        // 运行期状态---
+    // Runtime state.
 
-        let contextRef = null
+    let contextRef = null
     let game = null
     let director = null
     let installed = false
@@ -366,23 +372,24 @@
         if (game?.net?.id) playerWeapons.set(game.net.id, { weapon: -1, ammo: 0 })
         nodeClock = 0
     }
-    ---
-        // 流程接管：五关长度、结算面板、最后一关收尾---
+    // Flow takeover: five-level length, clear panel and final-level wrap-up.
 
-        function calculateClearAwards(index, seconds, rounds) {
-            if (index < 4) return originals.calculateClearAwards.call(game, index, seconds, rounds)
-            // 原生 CLEAR_AWARD_RULES 只有四条，第五关用一套更宽的阈值。
-            const rule = { timeCap: 50, fast: 95, slow: 230, ammoCap: 35 }
-            const ratio = Math.min(1, Math.max(0, (rule.slow - seconds) / (rule.slow - rule.fast)))
-            return {
-                seconds, rounds,
-                time: Math.round(rule.timeCap * ratio),
-                ammo: Math.min(rule.ammoCap, Math.max(0, rounds))
-            }
+    function calculateClearAwards(index, seconds, rounds) {
+        if (index < 4) return originals.calculateClearAwards.call(game, index, seconds, rounds)
+        // Native CLEAR_AWARD_RULES only has four entries; the fifth level uses
+        // a wider set of thresholds.
+        const rule = { timeCap: 50, fast: 95, slow: 230, ammoCap: 35 }
+        const ratio = Math.min(1, Math.max(0, (rule.slow - seconds) / (rule.slow - rule.fast)))
+        return {
+            seconds, rounds,
+            time: Math.round(rule.timeCap * ratio),
+            ammo: Math.min(rule.ammoCap, Math.max(0, rounds))
         }
+    }
 
     function changeMode(next, bonus = 0) {
-        // 关卡数量、下一关名字与最后一关判定都由关卡目录提供，这里只改文案。
+        // Level count, next-level names and the final-level check come from the
+        // level catalog; this override only replaces interface copy.
         originals.changeMode.call(director, next, bonus)
         if (next === 'title') {
             const tag = game.view.byId('tag')
@@ -439,7 +446,8 @@
     }
 
     function storyIndex() {
-        // 第五关沿用湘江章节的过场，避开不存在的第五段剧情。
+        // The fifth level reuses the river chapter cinematic so it never asks
+        // for a story entry that does not exist.
         if (!game) return 0
         return game.levelIndex === 4 ? 3 : game.levelIndex
     }
@@ -462,7 +470,8 @@
 
         if (game.mods.isFinalLevel(game.levelIndex)) {
             const bonus = game.revivesRemaining * 1000
-            // 分数由房主权威，同伴只跟随本地界面，避免快照回写导致重复加分。
+            // The host owns the score. Guests only update their local screen,
+            // so a snapshot write-back cannot award the bonus twice.
             if (!game.mirroring) game.score += bonus
             changeMode('won', bonus)
         } else {
@@ -470,17 +479,17 @@
         }
         game.view.byId('primary')?.focus?.({ preventScroll: true })
     }
-    ---
-        // 同步：弹道走原生 fire 通道，武器状态走 MOD 数据通道---
+    // Networking: bullets use the native fire channel, weapon state uses the
+    // MOD data channel.
 
-        function tagCustom(shot) {
-            if (!shot) return shot
-            if (!VectorCtor && shot.velocity?.constructor) VectorCtor = shot.velocity.constructor
-            if (typeof shot.weapon === 'string' && CUSTOM_TYPES.includes(shot.weapon)) {
-                shot.modWeapon = { type: shot.weapon }
-            }
-            return shot
+    function tagCustom(shot) {
+        if (!shot) return shot
+        if (!VectorCtor && shot.velocity?.constructor) VectorCtor = shot.velocity.constructor
+        if (typeof shot.weapon === 'string' && CUSTOM_TYPES.includes(shot.weapon)) {
+            shot.modWeapon = { type: shot.weapon }
         }
+        return shot
+    }
 
     function captureConstructors(shot) {
         if (BulletCtor && VectorCtor) return
@@ -520,7 +529,9 @@
         }
         for (const [type, shotAngle, speed, life, options] of specs) {
             const bullet = makeShot(type, shotAngle, speed, life, options)
-            // 房主直接入世界；同伴会由原生 fire 通道送交房主，由 applyPeerFire 重建。
+            // On the host the shot enters the world directly; a guest queues it
+            // through the native fire channel and the host rebuilds it in
+            // applyPeerFire.
             if (bullet) originals.fireShot.call(game, bullet)
         }
         game.audio.tone(weapon === 1 ? 61 : weapon === 3 ? 43 : 52, .12, .06, weapon === 1 ? 'sawtooth' : 'square')
@@ -532,7 +543,8 @@
             return originals.fireShot.call(game, shot)
         }
         captureConstructors(shot)
-        // 步枪那一发被改写成新武器，退回已经扣掉的步枪弹药。
+        // The rifle shot is rewritten into the new weapon, so refund the rifle
+        // round that was already spent.
         game.player.ammo += 1
         ammo -= 1
         fireVolley(equipped, Math.atan2(shot.velocity.y, shot.velocity.x))
@@ -547,7 +559,8 @@
     function applyPeerFire(command) {
         const before = game.shots.length
         originals.applyPeerFire.call(game, command)
-        // 同伴发来的子弹在原生重建时只保留 weapon/power/piercing，这里补回弹道标记。
+        // Native reconstruction only keeps weapon/power/piercing; restore the
+        // custom behaviour tag on the bullets a guest sent.
         for (let index = before; index < game.shots.length; index++) tagCustom(game.shots[index])
     }
 
@@ -584,7 +597,8 @@
     }
 
     function updateShots(delta) {
-        // 只有世界权威推进追踪与爆炸；同伴端由房主快照重建子弹。
+        // Only the world authority advances homing and explosions; a guest
+        // rebuilds bullets from the host snapshot.
         if (!game.mirroring) {
             for (const shot of game.shots) {
                 const type = shot.modWeapon?.type
@@ -594,18 +608,17 @@
         }
         return originals.updateShots.call(game, delta)
     }
-    ---
-        // 拾取、切换与广播---
+    // Pickups, switching and broadcasting.
 
-        function setEquip(index, rounds = 0) {
-            equipped = index
-            if (index >= 0) ammo = rounds
-            else ammo = 0
-            if (game?.net?.id) playerWeapons.set(game.net.id, { weapon: index, ammo })
-            if (netConnected()) {
-                contextRef.net.send(CH_EQUIP, { id: game.net.id, weapon: index, ammo })
-            }
+    function setEquip(index, rounds = 0) {
+        equipped = index
+        if (index >= 0) ammo = rounds
+        else ammo = 0
+        if (game?.net?.id) playerWeapons.set(game.net.id, { weapon: index, ammo })
+        if (netConnected()) {
+            contextRef.net.send(CH_EQUIP, { id: game.net.id, weapon: index, ammo })
         }
+    }
 
     function broadcastNodes() {
         if (!netConnected() || !authoritative()) return
@@ -663,7 +676,8 @@
             return
         }
         if (channel === CH_TAKE) {
-            // 只有房主裁决刷新点消耗；同伴的请求由 NetLink 自动转发给房主。
+            // Only the host decides node consumption; NetLink forwards a
+            // guest request to the host automatically.
             if (!authoritative() || !data || typeof data.node !== 'number') return
             const node = nodes[data.node]
             if (!node) return
@@ -748,10 +762,9 @@
             takeNode(node)
         }
     }
-    ---
-        // 绘制：刷新点、弹道、武器标记与 HUD---
+    // Drawing: nodes, bullet trails, weapon tags and HUD.
 
-        function drawNodes(api) {
+    function drawNodes(api) {
             if (!nodes.length) return
             const c = api.ctx
             for (const node of nodes) {
@@ -854,52 +867,55 @@
         c.fillText(netConnected() ? '联机同步 · 房主裁决' : '刷新点 12s', left + 18, top + 58)
         c.restore()
     }
-    ---
-        // 安装与生命周期---
+    // Installation and lifecycle.
 
-        function ensurePatches(context) {
-            if (installed) return
-            const host = game?.mods
-            if (!game || !host || !director || typeof context.replaceLevels !== 'function'
-                || typeof game.fireShot !== 'function' || typeof game.updateShots !== 'function'
-                || typeof game.applyPeerFire !== 'function'
-                || typeof game.calculateClearAwards !== 'function'
-                || typeof director.updateEnding !== 'function' || typeof director.changeMode !== 'function'
-                || !game.view?.byId) {
-                throw new Error('当前游戏版本缺少五关军械库需要的接口')
-            }
-            originals = {
-                fireShot: game.fireShot,
-                updateShots: game.updateShots,
-                applyPeerFire: game.applyPeerFire,
-                calculateClearAwards: game.calculateClearAwards,
-                updateEnding: director.updateEnding,
-                changeMode: director.changeMode,
-                beginStory: director.beginStory,
-                updateCaption: director.updateCaption
-            }
-            game.fireShot = fireShot
-            game.updateShots = updateShots
-            game.applyPeerFire = applyPeerFire
-            game.calculateClearAwards = calculateClearAwards
-            director.updateEnding = updateEnding
-            director.changeMode = changeMode
-            director.beginStory = beginStory
-            director.updateCaption = updateCaption
-            Object.defineProperty(director, 'storyIndex', { configurable: true, get: storyIndex })
-            installed = true
+    function ensurePatches(context) {
+        if (installed) return
+        const host = game?.mods
+        if (!game || !host || !director || typeof context.replaceLevels !== 'function'
+            || typeof game.fireShot !== 'function' || typeof game.updateShots !== 'function'
+            || typeof game.applyPeerFire !== 'function'
+            || typeof game.calculateClearAwards !== 'function'
+            || typeof director.updateEnding !== 'function' || typeof director.changeMode !== 'function'
+            || !game.view?.byId) {
+            throw new Error('当前游戏版本缺少五关军械库需要的接口')
         }
+        originals = {
+            fireShot: game.fireShot,
+            updateShots: game.updateShots,
+            applyPeerFire: game.applyPeerFire,
+            calculateClearAwards: game.calculateClearAwards,
+            updateEnding: director.updateEnding,
+            changeMode: director.changeMode,
+            beginStory: director.beginStory,
+            updateCaption: director.updateCaption
+        }
+        game.fireShot = fireShot
+        game.updateShots = updateShots
+        game.applyPeerFire = applyPeerFire
+        game.calculateClearAwards = calculateClearAwards
+        director.updateEnding = updateEnding
+        director.changeMode = changeMode
+        director.beginStory = beginStory
+        director.updateCaption = updateCaption
+        Object.defineProperty(director, 'storyIndex', { configurable: true, get: storyIndex })
+        installed = true
+    }
 
     function setup(context) {
         contextRef = context
-        game = context.game.game
+        // The context view hides the live game object; fall back to the debug
+        // singleton when the view does not expose it.
+        game = context.game?.game ?? globalThis.yuelu?.game
         director = game?.director
         ensurePatches(context)
 
-        // 整包替换关卡表：关卡目录会立即改用这五关，装卸 MOD 时自动恢复/重算。
+        // Replace the whole level pack; the catalog switches to these five
+        // levels immediately and restores them when the MOD is unloaded.
         context.replaceLevels(CAMPAIGN)
 
-        // MOD 是在标题界面勾选的，此时标题文案已经画好，立刻改一遍。
+        // The MOD is usually enabled from the title screen, whose copy was
+        // already painted, so refresh it right away.
         if (game.mode === 'title') {
             const tag = game.view.byId('tag')
             const description = game.view.byId('description')
@@ -915,8 +931,9 @@
         context.addLayer({ id: `${ID}-tags`, stage: 'world', order: 24, draw: drawWeaponTags })
         context.addLayer({ id: `${ID}-hud`, stage: 'overlay', order: 72, draw: drawHud })
 
-        // 立刻按新数据重建当前关卡：勾选 MOD 的瞬间，game.level / 平台 / 敌人 / 补给
-        // 就全部换成五关版本，不等下一次「开始任务」或联机快照。
+        // Rebuild the current level immediately: enabling the MOD swaps
+        // game.level, platforms, enemies and supplies without waiting for the
+        // next "start mission" or co-op snapshot.
         context.reloadLevel()
         context.log('五关军械库已装载 · 5 关 / 4 武器 / 联机同步')
     }

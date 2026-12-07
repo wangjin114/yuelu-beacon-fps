@@ -37,7 +37,7 @@
 
     const id = 'hollow-knight-hornet'
     const name = '大黄蜂'
-    const version = '1.12.1'
+    const version = '1.14.3'
 
     const FPS = 60
     const FRAME_MS = 1000 / FPS
@@ -368,6 +368,7 @@
 
     // Images are loaded from mods/hornet/assets/image/<item>/<n>.png.
     const atlasCache = new Map()
+    let atlasWarmup
 
     class Atlas {
         constructor(item) {
@@ -392,7 +393,11 @@
     function loadImage(url) {
         return new Promise((resolve, reject) => {
             const image = new Image()
-            image.onload = () => resolve(image)
+            image.decoding = 'async'
+            image.onload = () => {
+                if (typeof image.decode !== 'function') resolve(image)
+                else image.decode().catch(() => undefined).then(() => resolve(image))
+            }
             image.onerror = () => reject(new Error(url))
             image.src = url
         })
@@ -405,7 +410,7 @@
 
     function preloadAtlases() {
         const items = Object.keys($('src.enemy'))
-        return Promise.all(items.map(item => getAtlas(item).loading)).catch(() => undefined)
+        return atlasWarmup ??= Promise.all(items.map(item => getAtlas(item).loading))
     }
 
     // Mod shell. It registers immediately; the project modules are imported
@@ -419,6 +424,8 @@
     }
 
     const windRegion = Symbol('wind hall map')
+    const gateMap = Symbol.for('yuelu.arithmetic-gates.map')
+    const gateStep = Symbol.for('yuelu.arithmetic-gates.step')
     const fifthLink = Symbol.for('yuelu.wind-hall.fifth')
     const fifthModId = 'hnu-relay-maze'
     const unlockKey = 'yuelu.wind-hall.unlocked'
@@ -451,34 +458,17 @@
     const door = onFloor('gate', 753)
     const relayObjective = { ...lever, name: '汇线台', task: '接通汇线台' }
     const doorObjective = { ...door, name: '听风台密门', task: '前往听风台密门' }
-    const cabinet = { x: 969, y: groundY }
+    const arenaWidth = 1840
+    const arenaCenter = arenaWidth / 2
+    const cabinet = { x: arenaWidth - 76, y: groundY }
     const windWireSize = 6
     const windWireInput = windWireSize * Math.floor((windWireSize - 1) / 2)
     const windWireOutput = windWireInput + windWireSize - 1
     const windMachines = [
-        {
-            ...onFloor('westHigh', 472), name: '回风校准器', color: '#83b9ff', kind: 'wire', solution: [
-                6, 6, 10, 10, 12, 9,
-                5, 3, 12, 9, 3, 12,
-                12, 5, 3, 12, 5, 3,
-                3, 12, 6, 5, 10, 6,
-                9, 5, 10, 5, 12, 10,
-                6, 3, 10, 9, 5, 9
-            ],
-            hint: '旋转线路格，将左侧输入接通到右侧输出。'
-        },
-        {
-            ...onFloor('eastSteps', 1150), name: '测向译码台', color: '#ffb477', kind: 'frequency', solution: [3, 7, 5, 3],
-            hint: '点击调节读数（0–7），调好后提交校验。\n校验值等于主频，带宽比主频高 2。\n倍频与带宽之和为 12，四路读数之和为 18。'
-        },
-        {
-            ...onFloor('bridge', 764), name: '横梁配电盒', color: '#91dbc3', kind: 'lights', solution: Array(9).fill(1),
-            hint: '每次按下会切换这盏灯和上下左右的灯。点亮全部指示灯。'
-        },
-        {
-            ...onFloor('westFoot', 308), name: '风闸顺序锁', color: '#eccd91', kind: 'order', solution: [3, 2, 0, 4, 1],
-            hint: '按推理出的顺序点亮五枚符号。\n风叶在铜栓和石片之间，铜栓在前。\n水滴紧跟风叶，灯芯与石片相邻。\n铜栓与灯芯之间隔着两枚符号。'
-        }
+        { ...onFloor('westHigh', 472), name: '回风校准器', color: '#83b9ff', kind: 'wire' },
+        { ...onFloor('eastSteps', 1150), name: '测向译码台', color: '#ffb477', kind: 'frequency' },
+        { ...onFloor('bridge', 764), name: '横梁配电盒', color: '#91dbc3', kind: 'lights' },
+        { ...onFloor('westFoot', 308), name: '风闸顺序锁', color: '#eccd91', kind: 'order' }
     ]
     const allWindPuzzles = (1 << windMachines.length) - 1
     const pipeGlyphs = { 3: '└', 5: '│', 6: '┌', 9: '┘', 10: '─', 12: '┐' }
@@ -525,26 +515,80 @@
         }
     }
 
-    function scrambleWindBoard(machine) {
-        if (machine.kind === 'frequency') return [2, 4, 1, 6]
-        if (machine.kind === 'order') return []
-        if (machine.kind === 'lights') {
-            const board = [...machine.solution]
-            for (const index of [0, 4, 8]) toggleWindLights(board, index)
-            return board
+    function frequencyQuestion(solution, [base, pair, offset, check]) {
+        const [a, b, c, d] = [base, pair, offset, check].map(index => frequencyLabels[index])
+        const difference = index => {
+            const value = solution[index] - solution[base]
+            return value ? `比${a}${value > 0 ? '高' : '低'} ${Math.abs(value)}` : `等于${a}`
         }
-        const turns = [
-            1, 2, 1, 0, 2, 1,
-            0, 1, 3, 2, 1, 2,
-            0, 1, 1, 3, 0, 0,
-            1, 2, 3, 1, 0, 2,
-            3, 1, 1, 0, 3, 1,
-            1, 3, 0, 1, 1, 2
-        ]
-        return machine.solution.map((pipe, index) => {
-            for (let turn = 0; turn < turns[index]; turn++) pipe = rotatePipe(pipe)
-            return pipe
-        })
+        const initial = solution.map((value, index) => (value + [7, 5, 4, 3][index]) % frequencyRange)
+        const total = solution.reduce((sum, value) => sum + value, 0)
+        return {
+            solution, initial,
+            hint: `点击调节读数（0–7），调好后提交校验。\n${d}${difference(check)}，${c}${difference(offset)}。\n${b}与${c}之和为 ${solution[pair] + solution[offset]}，四路读数之和为 ${total}。`
+        }
+    }
+
+    function orderQuestion(solution, index) {
+        const [a, b, c, d, e] = solution.map(symbol => lockLabels[symbol])
+        const clues = index % 2
+            ? `${d}在${a}之后，中间隔两枚。\n${e}在${d}之后，${c}紧跟${b}。`
+            : `${b}在${a}和${e}之间，${a}在前。\n${c}紧跟${b}，${d}与${e}相邻。\n${a}与${d}之间隔着两枚符号。`
+        return { solution, initial: [], hint: `按推理出的顺序点亮五枚符号。\n${clues}` }
+    }
+
+    const windPuzzleBanks = {
+        wire: [
+            ['66AAC9', '53C93C', 'C53C53', '3C65A6', '95A5CA', '63A959'],
+            ['6AC9AC', '595CA9', '993CA6', 'A56965', '6556A9', '653939'],
+            ['9AC36C', '53C695', 'AC93C3', '956A96', '555A56', '9393C6'],
+            ['5A566C', '96C355', 'AC6C53', '955396', 'C55693', 'C39393'],
+            ['936C5A', '5693C6', 'A99656', 'C36A95', '9A3C69', '969393'],
+            ['5AC653', '5396C6', 'AC6956', '539695', '5393C5', 'C6C639'],
+            ['C69A9A', 'C36C56', 'C693C6', '39C355', '966A95', 'CA3AA9'],
+            ['9656CA', '96C553', 'A93956', '9A9355', '569639', 'CAC6CA'],
+            ['6AC6CA', '3C395A', 'A9C696', '935569', 'CA953C', '9AC3A9'],
+            ['C36AAC', '969369', 'A99696', '939569', 'CA5393', 'C6C393']
+        ].map(rows => {
+            // Each hexadecimal digit encodes the four ports of one pipe.
+            const solution = Array.from(rows.join(''), digit => parseInt(digit, 16))
+            const initial = solution.map((pipe, index) => {
+                const turns = (index * 3 + Math.floor(index / windWireSize)) % 4
+                for (let turn = 0; turn < turns; turn++) pipe = rotatePipe(pipe)
+                return pipe
+            })
+            if (solvedWindBoard(initial)) initial[windWireOutput] = rotatePipe(initial[windWireOutput])
+            return { solution, initial, hint: '旋转线路格，将左侧输入接通到右侧输出。' }
+        }),
+        frequency: [
+            [[3, 7, 5, 3], [0, 1, 2, 3]],
+            [[2, 4, 6, 5], [1, 0, 2, 3]],
+            [[6, 3, 2, 5], [3, 1, 0, 2]],
+            [[2, 1, 4, 7], [2, 1, 3, 0]],
+            [[5, 0, 4, 6], [0, 3, 1, 2]],
+            [[1, 6, 3, 4], [1, 2, 0, 3]],
+            [[4, 5, 1, 2], [3, 2, 1, 0]],
+            [[7, 4, 6, 2], [2, 3, 0, 1]],
+            [[3, 2, 0, 7], [1, 3, 2, 0]],
+            [[0, 7, 4, 3], [3, 0, 2, 1]]
+        ].map(([solution, roles]) => frequencyQuestion(solution, roles)),
+        lights: [
+            [0, 4, 8], [1, 2, 6], [1, 5, 8], [0, 2, 5, 7], [1, 3, 7, 8],
+            [0, 1, 4, 6, 8], [0, 2, 3, 5, 7], [1, 2, 4, 6, 7], [2, 3, 4, 5, 6, 8], [0, 1, 3, 5, 6, 8]
+        ].map(switches => {
+            const solution = Array(9).fill(1)
+            const initial = [...solution]
+            for (const index of switches) toggleWindLights(initial, index)
+            return { solution, initial, hint: '每次按下会切换这盏灯和上下左右的灯。点亮全部指示灯。' }
+        }),
+        order: [
+            [3, 2, 0, 4, 1], [2, 0, 4, 1, 3], [1, 4, 2, 3, 0], [4, 1, 3, 0, 2], [0, 3, 4, 2, 1],
+            [1, 3, 2, 0, 4], [2, 1, 0, 4, 3], [0, 4, 1, 3, 2], [4, 3, 2, 1, 0], [3, 0, 1, 2, 4]
+        ].map(orderQuestion)
+    }
+
+    function dealWindPuzzles(random = Math.random) {
+        return windMachines.map(({ kind }) => Math.floor(random() * windPuzzleBanks[kind].length))
     }
 
     class WindPuzzlePanel {
@@ -575,7 +619,7 @@
             this.description = make('p', 'wind-puzzle-description')
             this.description.setAttribute('aria-live', 'polite')
             this.grid = make('div', 'wind-puzzle-grid')
-            const cellCount = Math.max(...windMachines.map(machine => machine.solution.length))
+            const cellCount = windWireSize ** 2
             this.cells = Array.from({ length: cellCount }, (_, index) => {
                 const cell = make('button', 'wind-puzzle-cell')
                 cell.type = 'button'
@@ -646,7 +690,7 @@
         show(lock, local) {
             this.overlay.hidden = !lock
             if (!lock) return
-            const machine = windMachines[lock.index]
+            const machine = this.chapter.windPuzzle(lock.index)
             this.dialog.setAttribute('data-kind', machine.kind)
             this.title.textContent = machine.name
             this.description.textContent = local ? machine.hint : '队友正在检修，探索已暂停'
@@ -831,8 +875,28 @@
         rate: .9, speed: .9, droneRange: 330, walkerRange: 300, proneDelay: 1.2,
         walkerSpread: [0], droneSpread: [-.07, .07]
     }
+    const approachGates = [
+        ['entry', 704, '+'], ['westFoot', 352, '÷'], ['westShelf', 343, '×'],
+        ['westSteps', 521, '×', 46, 30], ['westHigh', 355, '−'],
+        ['eastFoot', 1194, '−'], ['eastShelf', 1270, '÷'], ['eastSteps', 1106, '−', 38, 20], ['eastHigh', 1235, '×'],
+        ['bridge', 689, '+'], ['hub', 862, '+'], ['gate', 797, '−']
+    ].map(([name, x, operator, rise = 50, radius]) => {
+        const point = onFloor(name, x)
+        return { x: point.x, y: point.y - rise, floorY: point.y, operator, radius }
+    })
+    const arenaPlatforms = [253, arenaCenter, arenaWidth - 253].map(x => [x - 130, 362, 260])
+    const arenaGates = [
+        [253, arenaPlatforms[0][1], '+'], [716, groundY, '×'], [arenaCenter, arenaPlatforms[1][1], '+'],
+        [1114, groundY, '×'], [arenaWidth - 253, arenaPlatforms[2][1], '+']
+    ].map(([x, floorY, operator]) => ({ x, y: floorY - 50, floorY, operator }))
+    const arenaAmmoX = [130, arenaWidth - 130]
+    const arenaAmmoInterval = 10
+    const firstArenaAmmoId = -2
+    const arenaAmmoSlot = id => Number.isSafeInteger(id) && id <= firstArenaAmmoId
+        ? (firstArenaAmmoId - id) % arenaAmmoX.length : -1
     const maps = [
         {
+            [gateMap]: approachGates,
             [windRegion]: 'approach', name: windTitle, end: windWidth, goal: windWidth + 50, barrier: windWidth, clearBonus: 0,
             sections: [
                 { x: 0, spawn: windX(768), y: groundY, band: 0, ammo: 78, name: '旧站入口', hint: '沿左右楼梯进入旧风洞或测风回廊。' },
@@ -863,10 +927,11 @@
             supplies: []
         },
         {
-            [windRegion]: 'arena', name: '岳麓听风台 · 发射厅', end: 1040, goal: 985, barrier: 1040, clearBonus: 1800,
-            sections: [{ x: 0, spawn: 520, ammo: 100, name: '听风台 · 门前检查点', hint: '击退大黄蜂，关闭发射柜。' }],
-            gaps: [], platforms: [], encounter: [],
-            supplies: [[106, groundY - 22, 'ammo', 18], [914, groundY - 22, 'ammo', 18]],
+            [gateMap]: arenaGates,
+            [windRegion]: 'arena', name: '岳麓听风台 · 发射厅', end: arenaWidth, goal: arenaWidth - 55, barrier: arenaWidth, clearBonus: 1800,
+            sections: [{ x: 0, spawn: arenaCenter, ammo: 100, name: '听风台 · 门前检查点', hint: '击退大黄蜂，关闭发射柜。' }],
+            gaps: [], platforms: arenaPlatforms, encounter: [],
+            supplies: [],
             boss: {}, threat: windThreat
         }
     ]
@@ -917,10 +982,14 @@
             this.packIndex = null
             this.detach = []
             this.puzzleMask = 0
+            this.puzzleVariants = null
             this.puzzleLock = null
             this.puzzleBoard = null
             this.puzzleWaiting = false
             this.paintTime = 0
+            this.arenaAmmoId = firstArenaAmmoId
+            this.nextArenaAmmoAt = 0
+            this.takenArenaAmmo = arenaAmmoX.map(() => 0)
             this.button = document.createElement('button')
             this.button.id = 'wind-hall-entry'
             this.button.type = 'button'
@@ -955,8 +1024,13 @@
         get windPuzzlesReady() { return this.puzzleMask === allWindPuzzles }
         get windNextObjective() { return this.windPuzzlesReady ? (this.routed ? doorObjective : relayObjective) : null }
 
+        windPuzzle(index) {
+            const machine = windMachines[index]
+            return { ...machine, ...windPuzzleBanks[machine.kind][this.puzzleVariants[index]] }
+        }
+
         nearWindMachine(player = this.game.player) {
-            if (this.region !== 'approach' || this.game.mode !== 'playing' || this.story || player.dead) return -1
+            if (this.region !== 'approach' || this.game.mode !== 'playing' || this.story || !this.puzzleVariants || player.dead) return -1
             return windMachines.findIndex((machine, index) => !this.windPuzzleDone(index) &&
                 Math.abs(player.x - machine.x) <= 58 && Math.abs(player.y - machine.y) <= 42)
         }
@@ -1013,16 +1087,17 @@
             this.game.pendingBladeEnemy = this.game.pendingBladeOrb = -1
             if (!lock) document.activeElement?.blur()
             const local = Boolean(lock && lock.owner === this.game.net.id)
-            this.puzzleBoard = local ? scrambleWindBoard(windMachines[lock.index]) : null
+            const machine = local ? this.windPuzzle(lock.index) : null
+            this.puzzleBoard = local ? [...machine.initial] : null
             this.puzzlePanel.show(lock, local)
-            if (local) this.puzzlePanel.paintBoard(windMachines[lock.index], this.puzzleBoard)
+            if (local) this.puzzlePanel.paintBoard(machine, this.puzzleBoard)
             this.refreshWindPuzzles()
         }
 
         turnWindTile(index) {
             const board = this.puzzleBoard
             if (!board || this.puzzleWaiting) return
-            const machine = windMachines[this.puzzleLock.index]
+            const machine = this.windPuzzle(this.puzzleLock.index)
             if (index < 0 || index >= machine.solution.length) return
             if (machine.kind === 'frequency') {
                 board[index] = (board[index] + 1) % frequencyRange
@@ -1045,7 +1120,7 @@
 
         submitWindFrequency() {
             if (!this.puzzleBoard || this.puzzleWaiting) return
-            const machine = windMachines[this.puzzleLock.index]
+            const machine = this.windPuzzle(this.puzzleLock.index)
             if (machine.kind !== 'frequency') return
             if (solvedWindPuzzle(machine, this.puzzleBoard)) return this.leaveWindPuzzle(true)
             this.puzzlePanel.description.textContent = `校验失败，请重新核对四路关系。\n${machine.hint}`
@@ -1088,7 +1163,7 @@
             }
             if (this.puzzleLock?.index !== payload.index || this.puzzleLock?.owner !== payload.owner) return
             if (payload.action === 'close') this.finishWindPuzzle(false)
-            if (payload.action === 'solve' && solvedWindPuzzle(windMachines[payload.index], payload.board)) this.finishWindPuzzle(true)
+            if (payload.action === 'solve' && solvedWindPuzzle(this.windPuzzle(payload.index), payload.board)) this.finishWindPuzzle(true)
         }
 
         readUnlock() {
@@ -1110,10 +1185,9 @@
         }
 
         quickKey(event) {
-            if (this.hasFifth || this.guest || this.region || !this.game.mods.isActive(id) ||
+            if (this.game.mode !== 'title' || this.hasFifth || this.guest || this.region || !this.game.mods.isActive(id) ||
                 (event.code !== 'Tab' && event.key !== 'Tab') || event.defaultPrevented || event.repeat ||
                 event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
-                !['title', 'playing', 'paused', 'intro', 'won', 'cleared'].includes(this.game.mode) ||
                 this.app.modScreen?.open || this.app.keyScreen?.open || this.app.netScreen?.open ||
                 event.target?.closest?.('input, textarea, select, [contenteditable]')) return
             event.preventDefault()
@@ -1162,6 +1236,7 @@
             this.lootRequests.clear()
             this.linerCharges = this.heavyRounds = 0
             this.puzzleMask = 0
+            this.puzzleVariants = dealWindPuzzles()
             this.relayBlockedNear = false
             this.saveLootCheckpoint()
             this.load(this.packIndex, fresh)
@@ -1179,6 +1254,7 @@
         openStory(kind) {
             const { game } = this
             const view = game.view
+            if (kind === 'approach') void preloadAtlases()
             this.story = { kind, time: 0, captionIndex: -1 }
             game.epilogue = kind === 'exit'
             game.director.changeMode('intro')
@@ -1572,7 +1648,10 @@
             const { game } = this
             const p = game.player
             const solids = this.solids()
-            this.cancelWindBullets(delta, solids)
+            if (!game[gateStep]?.(delta, (shot, dx, dy) =>
+                this.firstBlock(shot.x, shot.y, shot.x + dx, shot.y + dy, solids, false))) {
+                this.cancelWindBullets(delta, solids)
+            }
             for (const shot of game.shots) {
                 if (shot.life <= 0) continue
                 const x = shot.x
@@ -1694,11 +1773,27 @@
             this.context.net.send('hornet/wind-loot', { item: item.id, playerId: game.net.id })
         }
 
+        spawnArenaAmmo(slot, id) {
+            this.game.spawnPickup('ammo', arenaAmmoX[slot], groundY - 22, 18).id = id
+        }
+
+        refillArenaAmmo() {
+            for (const [slot, x] of arenaAmmoX.entries()) {
+                if (this.game.supplies.some(pack => pack.kind === 'ammo' && pack.x === x)) continue
+                this.spawnArenaAmmo(slot, this.arenaAmmoId - slot)
+            }
+            this.arenaAmmoId -= arenaAmmoX.length
+        }
+
         stepObjectives(delta) {
             const game = this.game
             if (!this.region || this.story || game.mode !== 'playing') return false
             if (this.region === 'approach') this.collectWindLoot()
             if (this.guest) return false
+            if (this.region === 'arena' && !game.bossDone && game.levelRunTime + 1e-8 >= this.nextArenaAmmoAt) {
+                this.refillArenaAmmo()
+                this.nextArenaAmmoAt = game.levelRunTime + arenaAmmoInterval
+            }
             this.syncTimer = (this.syncTimer ?? 0) - delta
             if (this.syncTimer <= 0) {
                 this.syncTimer = .2
@@ -1740,7 +1835,7 @@
                 this.context.net.send('hornet/wind-hall', {
                     region: this.region, routed: this.routed, exit: this.story?.kind === 'exit',
                     nests: this.nests.map(nest => nest.phase), drops: this.loot, taken: [...this.lootTaken],
-                    puzzleMask: this.puzzleMask, puzzleLock: this.puzzleLock
+                    puzzleMask: this.puzzleMask, puzzleLock: this.puzzleLock, puzzleVariants: this.puzzleVariants
                 })
             }
         }
@@ -1798,10 +1893,10 @@
             this.block(ctx, '#182631', x - 14, y - 36, 28, 36)
             this.block(ctx, color, x - 10, y - 31, 20, 4)
             this.block(ctx, '#485d65', x - 7, y - 23, 14, 14)
-            this.label(ctx, caption, x, y - labelHeight, color, 13)
+            if (caption) this.label(ctx, caption, x, y - labelHeight, color, 13)
         }
 
-        drawWindCheckpoint(ctx, pad, index) {
+        drawWindCheckpoint(ctx, pad, index, showLabel = true) {
             const { spawn: x, y } = pad
             const saved = index === this.game.sectionIndex
             const color = saved ? '#9ee9d2' : '#598088'
@@ -1810,7 +1905,7 @@
             this.block(ctx, '#39596c', x - 27, y - 35, 5, 27)
             this.block(ctx, color, x - 28, y - 36, 7, 5)
             const p = this.game.player
-            if (Math.abs(p.x - x) < 158 && Math.abs(p.y - y) < 110) {
+            if (showLabel && Math.abs(p.x - x) < 158 && Math.abs(p.y - y) < 110) {
                 this.label(ctx, saved ? '检查点已保存' : pad.name, x, y - 43, saved ? '#9ee9d2' : '#eaf4ea', 13)
             }
         }
@@ -2039,7 +2134,6 @@
                 this.block(ctx, '#cf8c68', center - slide - 10, 139, 9, 252)
                 this.block(ctx, '#cf8c68', center + slide + 1, 139, 9, 252)
                 this.block(ctx, '#392d33', 0, 376, width, 164)
-                this.label(ctx, open >= 1 ? '闸门已开启' : '听风台密门', center, 93, '#f6d0a2')
                 this.block(ctx, open >= 1 ? '#9ee9d2' : '#f69e79', center - 18, 107, 36, 6)
                 const walk = progress(2.15, 2.85)
                 const distance = width * .36 * walk
@@ -2719,7 +2813,7 @@
             if (p.dead) renderer.drawDown(p.x, p.y)
             else renderer.actors.drawPlayer(p.x, p.y, time)
             renderer.drawPeers(time)
-            game.mods.paint('world', { ctx, width: game.width, height: screenHeight, cameraLeft: left, time })
+            game.mods.paint('world', { ctx, width: game.width, height: screenHeight, cameraLeft: left, cameraTop: top, time })
             ctx.restore()
             renderer.drawDeathPrompt()
             if (game.mode === 'playing' || game.mode === 'paused') {
@@ -2735,7 +2829,7 @@
             }
         }
 
-        drawWorld({ ctx, time, cameraLeft }) {
+        drawWorld({ ctx, cameraLeft }) {
             if (!this.region) return
             ctx.save()
             if (this.region === 'approach') {
@@ -2751,13 +2845,22 @@
                     this.drawWindCheckpoint(ctx, pad, index)
                 }
             } else {
-                this.drawWindCheckpoint(ctx, { ...this.game.sections[0], y: groundY }, 0)
-                this.marker(ctx, cabinet, this.game.bossDone ? '发射柜 · 停机柄' : '发射柜', '#ffcc91')
-                const bob = Math.sin(time * 4) * 4
-                for (const item of this.game.supplies) {
-                    if (item.x >= cameraLeft - 45 && item.x <= cameraLeft + this.game.width + 45) {
-                        this.supplyCaption(ctx, item, item.y + bob)
-                    }
+                const visible = x => x >= cameraLeft - 45 && x <= cameraLeft + this.game.width + 45
+                const checkpoint = this.game.sections[0]
+                if (visible(checkpoint.spawn)) this.drawWindCheckpoint(ctx, { ...checkpoint, y: groundY }, 0, false)
+                if (visible(cabinet.x)) this.marker(ctx, cabinet, null, this.game.bossDone ? '#9ee9d2' : '#ffcc91')
+                const boss = state.api?.runtime.boss
+                if (boss && !visible(boss.x)) {
+                    const left = boss.x < cameraLeft
+                    const x = left ? cameraLeft + 19 : cameraLeft + this.game.width - 19
+                    const y = Math.max(99, Math.min(410, boss.y - boss.h))
+                    ctx.beginPath()
+                    ctx.moveTo(x + (left ? -9 : 9), y)
+                    ctx.lineTo(x + (left ? 5 : -5), y - 8)
+                    ctx.lineTo(x + (left ? 5 : -5), y + 8)
+                    ctx.closePath()
+                    ctx.fillStyle = '#e26a55'
+                    ctx.fill()
                 }
             }
             if (this.shieldCharged && !this.game.player.dead) {
@@ -2792,6 +2895,13 @@
             this.detach.push(() => {
                 if (Object.getOwnPropertyDescriptor(camera, 'x')?.get === explorationX) delete camera.x
             })
+            this.wrap(camera, 'snap', function (original, targetX, lead) {
+                return original(targetX, this.region === 'arena' ? game.width / 2 : lead)
+            })
+            this.wrap(camera, 'follow', function (original, targetX, width, delta) {
+                if (this.region === 'arena') targetX -= width / 2 - Math.round(width * .344)
+                return original(targetX, width, delta)
+            })
             this.context.addLayer({
                 id: id + '-wind-world', stage: 'world', order: 4,
                 draw: api => this.drawWorld(api)
@@ -2809,7 +2919,9 @@
                     this.savedLoot = null
                     this.linerCharges = this.heavyRounds = 0
                     this.puzzleMask = 0
+                    this.puzzleVariants = null
                     this.pointer = null
+                    this.takenArenaAmmo.fill(0)
                 }
                 this.refreshWindPuzzles()
                 this.showEntry(mode)
@@ -2821,6 +2933,11 @@
                 }
             })
             this.context.on('net:open', () => this.publish())
+            this.context.on('pickup:taken', (_, kind, id) => {
+                if (this.region !== 'arena' || !this.guest || kind !== 'supply') return
+                const slot = arenaAmmoSlot(id)
+                if (slot >= 0) this.takenArenaAmmo[slot] = Math.min(this.takenArenaAmmo[slot], id)
+            })
             this.context.on('net:message', (_, channel, payload) => {
                 if (channel === 'hornet/wind-puzzle') return this.receiveWindPuzzle(payload)
                 if (channel === 'hornet/wind-loot') {
@@ -2833,7 +2950,14 @@
                 if (channel !== 'hornet/wind-hall' || !this.guest || payload?.region !== this.region) return
                 this.routed = Boolean(payload.routed)
                 if (Number.isInteger(payload.puzzleMask)) this.puzzleMask = payload.puzzleMask & allWindPuzzles
-                if (this.region === 'approach' && game.mode === 'playing') {
+                const variants = payload.puzzleVariants
+                if (Array.isArray(variants) && variants.length === windMachines.length &&
+                    windMachines.every(({ kind }, index) => Number.isInteger(variants[index]) && Boolean(windPuzzleBanks[kind][variants[index]])) &&
+                    variants.some((value, index) => value !== this.puzzleVariants?.[index])) {
+                    this.setWindPuzzle(null)
+                    this.puzzleVariants = [...variants]
+                }
+                if (this.region === 'approach' && game.mode === 'playing' && this.puzzleVariants) {
                     const lock = payload.puzzleLock
                     this.setWindPuzzle(lock && Number.isInteger(lock.index) && windMachines[lock.index] && typeof lock.owner === 'string' ? lock : null)
                     this.refreshWindPuzzles()
@@ -2877,7 +3001,11 @@
             })
             this.wrap(game, 'updateShots', function (original, delta) {
                 if (this.region === 'approach') this.updateApproachShots(delta)
-                else original(delta)
+                else {
+                    if (this.region === 'arena') game[gateStep]?.(delta, (shot, _dx, dy) =>
+                        dy > 0 ? Math.max(0, (groundY - shot.y) / dy) : Infinity)
+                    original(delta)
+                }
             })
             this.wrap(game, 'updateEnemies', function (original, delta) {
                 if (this.region === 'approach') this.updateApproachEnemies(delta)
@@ -2910,6 +3038,15 @@
             this.wrap(game, 'reachedExit', function (original, ...args) {
                 return this.region ? false : original(...args)
             })
+            this.wrap(game, 'applyNetPickups', function (original, supplies, gear, rocket) {
+                original(supplies, gear, rocket)
+                if (this.region !== 'arena' || !this.guest) return
+                for (const id of supplies) {
+                    const slot = arenaAmmoSlot(id)
+                    if (slot < 0 || id >= this.takenArenaAmmo[slot] || game.supplies.some(pack => pack.id === id)) continue
+                    this.spawnArenaAmmo(slot, id)
+                }
+            })
             this.wrap(game, 'resetWorld', function (original, index) {
                 const result = original(index)
                 if (this.region === 'approach') {
@@ -2921,7 +3058,24 @@
                     this.placeAtCheckpoint()
                     for (const enemy of game.enemies) this.prepareWindEnemy(enemy)
                 }
-                if (this.region === 'arena' && state.api) state.api.enterLevel(game.levelIndex)
+                if (this.region === 'arena') {
+                    if (!this.guest) {
+                        this.refillArenaAmmo()
+                        this.nextArenaAmmoAt = game.levelRunTime + arenaAmmoInterval
+                    }
+                    const player = game.player
+                    const move = player.update
+                    player.update = function (delta) {
+                        if (this.ride && (game.input.held('prone') || game.input.moveStick.downward)) {
+                            this.y = this.ride.y + 1
+                            this.ride = null
+                            this.grounded = false
+                            this.jumpGrace = this.jumpBuffer = 0
+                        }
+                        return move.call(this, delta)
+                    }
+                    state.api?.enterLevel(game.levelIndex)
+                }
                 return result
             })
             this.wrap(game, 'reviveAtCheckpoint', function (original, ...args) {
@@ -3016,9 +3170,11 @@
             })
             this.wrap(game.hud, 'update', function (original, ...args) {
                 original(...args)
+                game.view.byId('level-count').hidden = this.region === 'arena'
+                game.view.byId('stage').hidden = this.region === 'arena'
                 if (!this.region) return
-                game.view.byId('level-count').textContent = this.region === 'approach' ? windTitle : '隐藏关 · 听风台'
                 if (this.region === 'approach') {
+                    game.view.byId('level-count').textContent = windTitle
                     const progress = (groundY - game.player.y) / (groundY - lever.y) * 100
                     game.view.byId('progress').value = Math.max(0, Math.min(100, progress))
                 }
@@ -3154,10 +3310,8 @@
             }
         }
 
-        // -----------------------------------------------------------
         // Collision helpers. Entity position is the project's anchor: x is
         // the centre and y is the bottom (feet), matching Player and Enemy.
-        // -----------------------------------------------------------
         function overlaps(a, b) {
             return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
         }
@@ -3226,10 +3380,8 @@
             ctx.restore()
         }
 
-        // -----------------------------------------------------------
         // Base scene object: Entity gives velocity, hp, hurt and hit flash;
         // the lifecycle fields follow lib/game2d/base.ts.
-        // -----------------------------------------------------------
         class HornetObject extends Entity {
             constructor(x, y, width, height, hp = 1) {
                 super(x, y, width, height, hp)
@@ -3255,13 +3407,11 @@
             }
         }
 
-        // -----------------------------------------------------------
         // Particle systems, ported from draft/exlib/particle.ts.
         //
         // The project ObjectPool and Vector2D are reused. Rendering goes
         // through the game ctx (y-down) instead of CanvasPen2D (y-up), and
         // the exlib per-frame factors become delta exponentials.
-        // -----------------------------------------------------------
         class Particle {
             constructor() { this.dead = false }
             update(_delta) { }
@@ -3451,9 +3601,7 @@
         }
         ShrinkingPathParticleSystem.pool = new ObjectPool(ShrinkingParticle, 1, 100, 100)
 
-        // -----------------------------------------------------------
         // Character base: facing, gravity and sprite animation.
-        // -----------------------------------------------------------
         class HornetCharacter extends HornetObject {
             constructor(type, x, y, width, height, hp) {
                 super(x, y, width, height, hp)
@@ -3496,11 +3644,9 @@
             }
         }
 
-        // -----------------------------------------------------------
         // Hornet action state machine. The project's StateMachine calls the
         // checks with `this` bound to the owner, so the exlib `api` object is
         // replaced by boss getters.
-        // -----------------------------------------------------------
         const HornetStates = new StateMachineFactory()
         HornetStates.define({
             aim: {
@@ -3610,9 +3756,7 @@
             }
         })
 
-        // -----------------------------------------------------------
         // Hornet
-        // -----------------------------------------------------------
         class Hornet extends HornetCharacter {
             constructor(x, y) {
                 const init = Hornet.INIT
@@ -3859,9 +4003,11 @@
                 if (this.x - half < this.arena.left) {
                     this.x = this.arena.left + half
                     this.velocity.x = 0
+                    this.facing = !this.facing
                 } else if (this.x + half > this.arena.right) {
                     this.x = this.arena.right - half
                     this.velocity.x = 0
+                    this.facing = !this.facing
                 }
                 if (this.y > GROUND) {
                     this.y = GROUND
@@ -3891,7 +4037,7 @@
                 // was 80 px. Chest height would fly over the local body, so the
                 // sword travels at standing-shoulder height instead: it hits a
                 // standing player and still misses a prone one.
-                spawn.y = GROUND - 28
+                spawn.y = (this.ride?.y ?? GROUND) - 28
                 const sword = new HornetSword(spawn, this.facing)
                 sword.arena = this.arena
                 this.emitEvent({ k: 'sound', name: 'enemy_sword_thrown' })
@@ -3965,7 +4111,7 @@
                     k: 'vfx',
                     type,
                     x: this.bodyCenter.x,
-                    y: this.bodyCenter.y,
+                    y: type === 'on_floor' ? this.y : this.bodyCenter.y,
                     facing: this.facing
                 })
                 this.emitEvent({ k: 'sound', name: 'enemy_dash' })
@@ -3985,27 +4131,31 @@
                 counter.create(1).wait().then(async () => {
                     if (this.hp <= 0 || this.state === GameObjectState.dead) return
                     this.actionstate.switch('run')
-                    this.actionlock = new EventLock()
+                    const postDashLock = new EventLock()
+                    this.actionlock = postDashLock
                     this.facePlayer(player.x)
                     await counter.create(Hornet.DASH_POST_DURATION).wait()
-                    this.actionlock.release()
+                    if (this.actionlock !== postDashLock) return
+                    postDashLock.release()
                     this.actionlock = null
-                    if (this.hp <= 0 || !this.control.cooldown.silk.ready) return
+                    if (this.hp <= 0 || this.state === GameObjectState.dead || !this.control.cooldown.silk.ready) return
                     this.control.actions.push('throw_silk')
                     this.control.cooldown.silk.set()
                 })
             }
 
-            hurtBoss(amount, x, y) {
+            hurtBoss(amount, x, y, feedback = true) {
                 if (this.hp <= 0 || !this.collidable) return false
                 const killed = this.hurt(amount)
                 // The project's enemies do not gain post-hit invulnerability,
                 // and its rifle (0.113 s cadence) would otherwise lose most of
                 // its damage to exlib's 15-frame window. Keep only `hurt`'s
                 // short hit flash, like Enemy.applyHit does.
-                this.emitEvent({ k: 'sound', name: 'enemy_hurt' })
-                this.emitEvent({ k: 'hit', x, y })
-                this.emitEvent({ k: 'shake' })
+                if (feedback) {
+                    this.emitEvent({ k: 'sound', name: 'enemy_hurt' })
+                    this.emitEvent({ k: 'hit', x, y })
+                    this.emitEvent({ k: 'shake' })
+                }
                 if (!this.nextphase && this.dying) {
                     this.nextphase = true
                     this.control.cooldown.sword.default /= 2
@@ -4070,9 +4220,7 @@
             }
         }
 
-        // -----------------------------------------------------------
         // Projectiles
-        // -----------------------------------------------------------
         class HornetThrow extends HornetObject {
             constructor(item, center, size) {
                 super(center.x, center.y, size.width, size.height, 1)
@@ -4188,8 +4336,30 @@
                 this.progress = 0
                 this.stage = HornetBarbState.thrown
                 this.done = false
-                this.ramdontag = Math.random().toString()
+                this.waiter = null
                 this.setAnimation(true)
+            }
+
+            waitFor(duration, advance) {
+                const waiter = counter.create(duration)
+                this.waiter = waiter
+                void waiter.wait().then(stopped => {
+                    if (stopped || this.waiter !== waiter) return
+                    this.waiter = null
+                    if (this.state === GameObjectState.mounted) advance()
+                })
+            }
+
+            cancelWait() {
+                if (!this.waiter) return
+                this.waiter.stop()
+                this.waiter.finish()
+                this.waiter = null
+            }
+
+            destroy() {
+                this.cancelWait()
+                super.destroy()
             }
 
             thrown(delta) {
@@ -4201,13 +4371,11 @@
                     this.start = new Vector2D(this.x, this.y)
                     this.progress = 0
                     this.done = true
-                    counter.create(HornetBarb.PRE_IDLE_DURATION, [this.ramdontag]).wait().then(() => {
-                        if (this.stage === HornetBarbState.break || this.state === GameObjectState.dead) return
+                    this.waitFor(HornetBarb.PRE_IDLE_DURATION, () => {
                         this.done = false
                         this.stage = HornetBarbState.idle
                         const duration = Math.floor(HornetBarb.IDLE_DURATION_C + HornetBarb.IDLE_DURATION_AMP * Random.wave())
-                        counter.create(Math.max(1, duration), [this.ramdontag]).wait().then(() => {
-                            if (this.stage === HornetBarbState.break || this.state === GameObjectState.dead) return
+                        this.waitFor(Math.max(1, duration), () => {
                             this.done = true
                         })
                     })
@@ -4225,8 +4393,7 @@
                     this.y = this.start.y
                     this.stage = HornetBarbState.aim
                     this.done = false
-                    counter.create(HornetBarb.AIM_DURATION, [this.ramdontag]).wait().then(() => {
-                        if (this.stage === HornetBarbState.break || this.state === GameObjectState.dead) return
+                    this.waitFor(HornetBarb.AIM_DURATION, () => {
                         this.done = true
                     })
                     return
@@ -4260,8 +4427,26 @@
                 this.progress += 6 * delta
             }
 
+            blockAtPlatform(fromX, fromY) {
+                if (!this.collidable || this.state !== GameObjectState.mounted ||
+                    (fromX === this.x && fromY === this.y)) return
+                const dx = this.w / 2
+                const dy = this.h / 2
+                let contact = Infinity
+                for (const platform of worldState.platforms) {
+                    contact = Math.min(contact, slabContact(fromX, fromY, this.x, this.y, {
+                        x: platform.x - dx, y: platform.y - dy,
+                        w: platform.w + this.w, h: platform.h + this.h
+                    }))
+                }
+                if (!Number.isFinite(contact)) return
+                this.x = fromX + (this.x - fromX) * contact
+                this.y = fromY + (this.y - fromY) * contact
+                void this.break()
+            }
+
             async break() {
-                counter.clear([this.ramdontag])
+                this.cancelWait()
                 this.stage = HornetBarbState.break
                 this.item = 'barb_break'
                 this.id = 'barb-break'
@@ -4290,12 +4475,16 @@
 
             update(delta) {
                 super.update(delta)
+                const canHitPlatform = this.stage !== HornetBarbState.break
+                const fromX = this.x
+                const fromY = this.y
                 switch (this.stage) {
                     case HornetBarbState.thrown: this.thrown(delta); break
                     case HornetBarbState.idle: this.idle(delta); break
                     case HornetBarbState.aim: this.aim(); break
                     case HornetBarbState.dash: this.dash(delta); break
                 }
+                if (canHitPlatform) this.blockAtPlatform(fromX, fromY)
             }
 
             netState() {
@@ -4362,19 +4551,17 @@
                 const atlas = getAtlas('vfx_dash_' + this.type)
                 const image = atlas && atlas.ready && this.animation ? atlas.image(this.animation.value) : null
                 if (!image) return
-                if (this.type === 'on_floor') drawBottom(ctx, image, this.center.x, GROUND, this.facing, false)
+                if (this.type === 'on_floor') drawBottom(ctx, image, this.center.x, this.center.y, this.facing, false)
                 else drawCentered(ctx, image, this.center.x, this.center.y, this.facing === 1)
             }
         }
 
-        // -----------------------------------------------------------
         // Hornet AI, ported from control.ts. `controlZero` is intentionally
         // dropped: the project's Player and InputController own the player.
         // Probabilities written per 60 fps frame are rescaled per delta.
-        // -----------------------------------------------------------
         const TARGET_WIDTH = 30
         /** Pause (ms) spent walking after each committed attack. */
-        const ATTACK_PAUSE = framesToMs(45)
+        const ATTACK_PAUSE = framesToMs(15)
         /** Floor dash / jump cooldowns; exlib had neither, so it spammed both. */
         const DASH_COOLDOWN = framesToMs(100)
         const JUMP_COOLDOWN = framesToMs(110)
@@ -4456,24 +4643,32 @@
                 }
                 const step = toward => { boss.control.move = toward }
 
+                if (boss.onground && target.onground && target.center.y < boss.center.y - 45 &&
+                    dx < 225 && this.jumptimer.ready && boss.control.jump === 'waiting') {
+                    boss.faceTowards(target.center.x)
+                    step(dx > 30)
+                    tryJump()
+                    return
+                }
+
                 const walk = () => {
                     // Stop short of the player instead of pacing through her;
                     // crossing the centre line is what made the facing flip.
-                    if (boss.onground && dx < 46) {
+                    if (boss.onground && dx < 20) {
                         boss.control.move = false
                         this.holding.move.last = false
                         this.holding.move.frame = 0
                         return
                     }
                     if (this.holding.move.last !== boss.control.move) this.holding.move.frame = 0
-                    if (this.roll(() => { boss.control.move = false }, 0.01)) {
+                    if (this.roll(() => { boss.control.move = false }, 0.1)) {
                         this.holding.move.last = boss.control.move
                         this.holding.move.frame = 0
                     } else if (this.holding.move.frame > framesToMs(10)
                         && this.roll(() => {
                             boss.faceTowards(target.center.x)
                             boss.control.move = true
-                        }, 0.14)) {
+                        }, 0.4)) {
                         this.holding.move.last = boss.control.move
                         this.holding.move.frame = 0
                     }
@@ -4566,7 +4761,7 @@
                 }
 
                 const melee = () => {
-                    if (retreat(0.15)) return
+                    if (retreat(0.05)) return
                     if (dash(dying ? 0.3 : 0.2)) return
                     if (sword()) return
                     if (this.roll(tryJump, dying ? 0.15 : 0.09)) return
@@ -4579,13 +4774,14 @@
                     if (sword()) return
                     if (this.roll(tryJump, 0.08)) return
                     if (dash(dying ? 0.4 : 0.2)) return
+                    if (flash(0.2)) return
                     if (barb()) return
                     if (dying && dash(0.45)) return
                     walk()
                 }
 
                 const far = () => {
-                    if (flash(dying ? 0.2 : 0.09)) return
+                    if (flash(dying ? 0.3 : 0.1)) return
                     if (this.roll(tryJump, 0.08)) return
                     if (barb()) return
                     walk()
@@ -4626,9 +4822,7 @@
             }
         }
 
-        // -----------------------------------------------------------
         // Guest-side visual mirror. Guests never simulate damage or AI.
-        // -----------------------------------------------------------
         class MirrorAttack {
             constructor(kind) {
                 this.kind = kind
@@ -4691,9 +4885,7 @@
             }
         }
 
-        // -----------------------------------------------------------
         // Runtime: level lifecycle, host simulation and guest mirroring.
-        // -----------------------------------------------------------
         class HornetRuntime {
             constructor(context) {
                 this.context = context
@@ -4802,11 +4994,13 @@
                 // screen. `view` below still tracks the camera for attacks
                 // that are authored as a spread across the visible area.
                 const arena = { left: 0, right: levelEnd }
-                let x = bound(TUNING.init.position.x, arena.left + 80, arena.right - 80)
+                const spawnFrom = this.game.sections[0].spawn
+                let x = bound(spawnFrom + (TUNING.init.position.x - 520), arena.left + 80, arena.right - 80)
                 for (let index = 0; index < 24 && !game.isFloor(x, 44); index++) x -= 24
                 x = bound(x, arena.left + 60, arena.right - 60)
 
                 const boss = new Hornet(x, GROUND)
+                game.scaleCoopBossHealth?.(boss)
                 boss.arena = arena
                 boss.view = this.viewBounds()
                 boss.face(true)
@@ -4818,7 +5012,6 @@
                 this.controller = new HornetController()
                 this.deathHandled = false
                 worldState.playerCenter = boss.bodyCenter
-                this.emitEvent({ k: 'notice', text: '大黄蜂出现', seconds: 2.5 })
                 if (this.isHost) this.publish(0, true)
             }
 
@@ -4902,6 +5095,7 @@
 
             updateHost(delta) {
                 if (!this.boss) return
+                this.game.scaleCoopBossHealth?.(this.boss)
                 if (this.boss.hp <= 0) {
                     this.onBossDeath(this.boss)
                     return
@@ -4912,7 +5106,8 @@
                 const target = raw
                     ? {
                         dead: raw.dead,
-                        onground: raw.y >= GROUND - 40,
+                        onground: raw.y >= GROUND - 40 || worldState.platforms.some(platform =>
+                            Math.abs(raw.y - platform.y) < 2 && raw.x >= platform.x - 8 && raw.x <= platform.x + platform.w + 8),
                         center: new Vector2D(raw.x, raw.y - (raw.prone ? 8 : 23))
                     }
                     : {
@@ -4969,11 +5164,13 @@
                 const boss = this.boss
                 if (!boss || !boss.collidable || boss.hp <= 0) return
                 const box = bossBodyBox(boss)
+                let feedback = true
                 for (const shot of this.game.shots) {
                     if (shot.hostile || shot.mirror || shot.life <= 0) continue
                     if (!pointInBox(shot.x, shot.y, box)) continue
                     shot.life = 0
-                    boss.hurtBoss(shot.rocket ? 8 : shot.power, shot.x, shot.y)
+                    boss.hurtBoss(shot.rocket ? 8 : shot.power, shot.x, shot.y, feedback)
+                    feedback = false
                     if (boss.hp <= 0 || !boss.collidable) break
                 }
             }
@@ -5269,18 +5466,27 @@
             }
 
             render(ctx) {
+                const view = this.viewBounds()
+                if (!view) return
+                const { left, right } = view
+                const visible = object => {
+                    const margin = Math.max(96, object.w || 0)
+                    return object.x + margin >= left && object.x - margin <= right
+                }
                 for (const effect of this.effects) {
                     if (effect.state === GameObjectState.mounted) effect.render(ctx)
                 }
                 if (!this.boss) return
                 if (this.boss.mirror) {
-                    for (const attack of this.mirrorAttacks) attack.render(ctx)
+                    for (const attack of this.mirrorAttacks) {
+                        if (visible(attack)) attack.render(ctx)
+                    }
                 } else {
                     for (const attack of this.attacks) {
-                        if (attack.state === GameObjectState.mounted) attack.render(ctx)
+                        if (attack.state === GameObjectState.mounted && visible(attack)) attack.render(ctx)
                     }
                 }
-                this.boss.render(ctx)
+                if (visible(this.boss)) this.boss.render(ctx)
             }
         }
 
@@ -5292,9 +5498,7 @@
             return game
         }
 
-        // -----------------------------------------------------------
         // Static tuning (mirrors the exlib @config fields)
-        // -----------------------------------------------------------
         Hornet.INIT = TUNING.init
         Hornet.DYING = TUNING.dying
         Hornet.BARB_NUMBER = TUNING.barb.number
