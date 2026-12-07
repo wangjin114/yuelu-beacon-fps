@@ -43,4 +43,3 @@ node scripts/build-standalone.mjs
 ## 3D 项目组成员
 
 - [@wangjin114](https://github.com/wangjin114)
-- [@yxjj-create](https://github.com/yxjj-create)
