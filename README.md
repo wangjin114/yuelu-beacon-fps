@@ -1,9 +1,11 @@
-# 岳麓信标 // CALL OF YUELU 3D FPS
+# 岳麓信标 // CALL OF YUELU (3D FPS & 2D Pixel Arcade)
 
-桌面键鼠专属第一人称三维战术射击游戏，内置四个完整战役关卡（岳麓山道、夜班检修厂、山脊控制站、湘江双层浮桥）、全中文剧情语音简报、动态交战混音与零外部依赖单文件离线打包支持。
+收录《岳麓信标》**3D 第一人称战术射击版**与 **2D 像素风横版闯关版**双版本，内置四个完整战役关卡（岳麓山道、夜班检修厂、山脊控制站、湘江双层浮桥）、全中文剧情语音简报与动态交战混音。
 
-- **在线直玩（GitHub Pages）**：https://wangjin114.github.io/yuelu-beacon-fps/
-- **离线单文件版下载（Releases）**：https://github.com/wangjin114/yuelu-beacon-fps/releases/latest
+- **3D 第一人称版在线直玩**：https://wangjin114.github.io/yuelu-beacon-fps/
+- **2D 像素横版在线直玩**：https://wangjin114.github.io/yuelu-beacon-fps/2d/
+- **双版本离线包下载（Releases）**：https://github.com/wangjin114/yuelu-beacon-fps/releases/latest
+- **目录结构**：根目录 `src/` 为 3D 第一人称版源码，`2d/` 为 2D 像素风横版闯关版源码、资源与扩展模组。
 
 ## 核心特性
 
