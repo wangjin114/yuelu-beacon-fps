@@ -21,7 +21,7 @@
     "noEmitOnError": true,
     "sourceMap": false,
     "incremental": true,
-    "tsBuildInfoFile": "./output/tsconfig.tsbuildinfo"
+    "tsBuildInfoFile": "./output/.tsbuildinfo"
   },
   "include": [
     "src/**/*.ts",

@@ -2,3 +2,5 @@ draft
 docs
 output/lib
 output/src
+output/.tsbuildinfo
+node_modules
