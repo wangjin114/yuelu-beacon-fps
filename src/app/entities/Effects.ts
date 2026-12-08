@@ -34,6 +34,7 @@ export class Blast extends GameObject implements BlastShape {
 
     public constructor(x: number, y: number, radius: number, life: number) {
         super(x, y, radius, radius)
+        this.addTag('blast')
         this.radius = radius
         this.life = life
     }

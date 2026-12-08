@@ -424,6 +424,19 @@ export class ModHost {
                 utils: { ObjectPool: LibObjectPool, Orderclock: LibOrderclock, StateMachine: LibStateMachine, basic: LibBasic, ensure: LibEnsure, event: LibEvent, frame: LibFrame, router: LibRouter, setmap: LibSetmap, sound: LibSound },
                 game2d: { math: LibMath, base: LibBase, motion: LibMotion, view: LibView, canvas: LibCanvas, input: LibInput }
             },
+            collisions: {
+                allow: (first, second) => { game.collisions.allow(first, second) },
+                block: (first, second) => { game.collisions.block(first, second) },
+                allows: (first, second) => game.collisions.allows(first, second),
+                define: (first, second, test, resolve) => {
+                    game.collisions.define(first, second, test, resolve)
+                },
+                tagEnemy: (id, tag, active = true) => {
+                    const enemy = game.enemies.find(item => item.id === id)
+                    if (enemy) enemy.setTag(tag, active)
+                },
+                tagPlayer: (tag, active = true) => { game.player.setTag(tag, active) }
+            },
             log: (message, ...rest) => console.log(`[mod:${entry.entry.id}]`, message, ...rest),
             notice: (text, seconds) => game.director.notice(text, seconds),
             addScore: points => game.awardScore(points),
@@ -444,11 +457,20 @@ export class ModHost {
                 game.player.y = bound(y, 0, GROUND)
                 game.player.velocity.y = 0
             },
-            spawnEnemy: (kind, x, y, hp) => { game.spawnEnemy(kind, x, y, hp) },
-            spawnEnemies: specs => {
-                for (const spec of specs) game.spawnEnemy(spec.kind, spec.x, spec.y, spec.hp ?? 3)
+            spawnEnemy: (kind, x, y, hp, tags) => {
+                const enemy = game.spawnEnemy(kind, x, y, hp)
+                for (const tag of tags ?? []) enemy.addTag(tag)
             },
-            spawnPickup: (kind, x, y, amount) => { game.spawnPickup(kind, x, y, amount) },
+            spawnEnemies: specs => {
+                for (const spec of specs) {
+                    const enemy = game.spawnEnemy(spec.kind, spec.x, spec.y, spec.hp ?? 3)
+                    for (const tag of spec.tags ?? []) enemy.addTag(tag)
+                }
+            },
+            spawnPickup: (kind, x, y, amount, tags) => {
+                const pickup = game.spawnPickup(kind, x, y, amount)
+                for (const tag of tags ?? []) pickup.addTag(tag)
+            },
             enemies: () => game.enemies.map<ModEnemyView>(enemy => ({
                 id: enemy.id,
                 type: enemy.type,
@@ -457,7 +479,8 @@ export class ModHost {
                 hp: enemy.hp,
                 maxHp: enemy.maxHp,
                 phase: enemy.phase,
-                destroyed: enemy.destroyed
+                destroyed: enemy.destroyed,
+                tags: [...enemy.tags]
             })),
             replaceLevels: levels => this.replaceLevelsFor(entry, levels),
             patchLevel: (index, patch) => this.patchFor(entry, index, patch),

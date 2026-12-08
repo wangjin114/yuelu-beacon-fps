@@ -1,8 +1,8 @@
-;(function () {
+; (function () {
     'use strict'
 
     const id = 'hnu-relay-maze'
-    const name = '第五关 · 湖大旧信号站'
+    const name = '湖大旧信号站'
     const version = '5.4.6'
     const fifth = 4
     /** How often the host republishes the station state, in seconds. */
@@ -47,51 +47,75 @@
     const clamp = (n, low, high) => Math.max(low, Math.min(high, n))
 
     const bossSkills = [
-        { name: '三发点射', weight: 22, warning: .76, hint: '离开瞄线', attacks: [
-            { at: 0, kind: 'fan', spread: [-.065, 0, .065], speed: 1.16 }
-        ] },
-        { name: '全幅扇射', weight: 20, warning: .99, hint: '躲进弹缝', attacks: [
-            { at: 0, kind: 'fan', spread: [-.42, -.28, -.14, 0, .14, .28, .42], speed: 1.21 }
-        ] },
-        { name: '回旋刃', weight: 18, warning: .90, hint: '先跳过飞刃，再趴下躲折返', attacks: [
-            { at: 0, kind: 'blade', radius: 12, speed: 540, color: '#ffd28a' }
-        ] },
-        { name: '落点锁击', weight: 15, warning: 1.06, hint: '躲进紫色激光之间', attacks: [
-            { at: 0, kind: 'laser', offsets: [-120, 0, 120], width: 34, duration: .34, color: violet }
-        ] },
-        { name: '上下双扫', weight: 13, warning: 1.13, hint: '先趴下，再跳跃', attacks: [
-            { at: 0, kind: 'high', speed: 475 }, { at: .56, kind: 'low', speed: 415 }
-        ] },
-        { name: '过载封锁', weight: 12, warning: 1.30, hint: '先避激光，再躲低射和扇弹', attacks: [
-            { at: 0, kind: 'laser', offsets: [-174, -58, 58, 174], width: 34, duration: .34, color: violet },
-            { at: .56, kind: 'low', speed: 445 },
-            { at: 1.04, kind: 'fan', spread: [-.30, -.15, 0, .15, .30], speed: 1.28 }
-        ] }
+        {
+            name: '三发点射', weight: 22, warning: .76, hint: '离开瞄线', attacks: [
+                { at: 0, kind: 'fan', spread: [-.065, 0, .065], speed: 1.16 }
+            ]
+        },
+        {
+            name: '全幅扇射', weight: 20, warning: .99, hint: '躲进弹缝', attacks: [
+                { at: 0, kind: 'fan', spread: [-.42, -.28, -.14, 0, .14, .28, .42], speed: 1.21 }
+            ]
+        },
+        {
+            name: '回旋刃', weight: 18, warning: .90, hint: '先跳过飞刃，再趴下躲折返', attacks: [
+                { at: 0, kind: 'blade', radius: 12, speed: 540, color: '#ffd28a' }
+            ]
+        },
+        {
+            name: '落点锁击', weight: 15, warning: 1.06, hint: '躲进紫色激光之间', attacks: [
+                { at: 0, kind: 'laser', offsets: [-120, 0, 120], width: 34, duration: .34, color: violet }
+            ]
+        },
+        {
+            name: '上下双扫', weight: 13, warning: 1.13, hint: '先趴下，再跳跃', attacks: [
+                { at: 0, kind: 'high', speed: 475 }, { at: .56, kind: 'low', speed: 415 }
+            ]
+        },
+        {
+            name: '过载封锁', weight: 12, warning: 1.30, hint: '先避激光，再躲低射和扇弹', attacks: [
+                { at: 0, kind: 'laser', offsets: [-174, -58, 58, 174], width: 34, duration: .34, color: violet },
+                { at: .56, kind: 'low', speed: 445 },
+                { at: 1.04, kind: 'fan', spread: [-.30, -.15, 0, .15, .30], speed: 1.28 }
+            ]
+        }
     ]
     const flightSkills = [
-        { name: '掠空连射', weight: 22, warning: .83, hint: '离开斜向瞄线', attacks: [
-            { at: 0, kind: 'fan', spread: [-.06, .06], speed: 1.18 },
-            { at: .34, kind: 'fan', spread: [0], speed: 1.22 }
-        ] },
-        { name: '双翼散射', weight: 20, warning: .94, hint: '从翼弹之间穿过', attacks: [
-            { at: 0, kind: 'wings', speed: 453 }
-        ] },
-        { name: '空中支援', weight: 18, warning: 1.10, hint: '四架无人机来袭', attacks: [
-            { at: 0, kind: 'support' }
-        ] },
-        { name: '斜光封路', weight: 15, warning: 1.09, hint: '避开两轮斜向激光', attacks: [
-            { at: 0, kind: 'laser', offsets: [-132, 0, 132], drift: 68, width: 29, duration: .30, color: '#82dcff' },
-            { at: .56, kind: 'laser', offsets: [-174, -58, 58, 174], drift: -68, width: 29, duration: .30, color: '#82dcff' }
-        ] },
-        { name: '回环弹幕', weight: 13, warning: 1.17, hint: '看准两轮环弹间隙', attacks: [
-            { at: 0, kind: 'ring', count: 8, angle: 0, speed: 372 },
-            { at: .54, kind: 'ring', count: 10, angle: .31, speed: 407 }
-        ] },
-        { name: '天幕过载', weight: 12, warning: 1.31, hint: '先避环弹，跃过电爆，再避翼弹', attacks: [
-            { at: 0, kind: 'ring', count: 12, angle: .13, speed: 410 },
-            { at: .49, kind: 'groundBurst', offsets: [-132, 0, 132], radius: 54, duration: .34, color: '#ffc481' },
-            { at: 1.02, kind: 'wings', speed: 510 }
-        ] }
+        {
+            name: '掠空连射', weight: 22, warning: .83, hint: '离开斜向瞄线', attacks: [
+                { at: 0, kind: 'fan', spread: [-.06, .06], speed: 1.18 },
+                { at: .34, kind: 'fan', spread: [0], speed: 1.22 }
+            ]
+        },
+        {
+            name: '双翼散射', weight: 20, warning: .94, hint: '从翼弹之间穿过', attacks: [
+                { at: 0, kind: 'wings', speed: 453 }
+            ]
+        },
+        {
+            name: '空中支援', weight: 18, warning: 1.10, hint: '四架无人机来袭', attacks: [
+                { at: 0, kind: 'support' }
+            ]
+        },
+        {
+            name: '斜光封路', weight: 15, warning: 1.09, hint: '避开两轮斜向激光', attacks: [
+                { at: 0, kind: 'laser', offsets: [-132, 0, 132], drift: 68, width: 29, duration: .30, color: '#82dcff' },
+                { at: .56, kind: 'laser', offsets: [-174, -58, 58, 174], drift: -68, width: 29, duration: .30, color: '#82dcff' }
+            ]
+        },
+        {
+            name: '回环弹幕', weight: 13, warning: 1.17, hint: '看准两轮环弹间隙', attacks: [
+                { at: 0, kind: 'ring', count: 8, angle: 0, speed: 372 },
+                { at: .54, kind: 'ring', count: 10, angle: .31, speed: 407 }
+            ]
+        },
+        {
+            name: '天幕过载', weight: 12, warning: 1.31, hint: '先避环弹，跃过电爆，再避翼弹', attacks: [
+                { at: 0, kind: 'ring', count: 12, angle: .13, speed: 410 },
+                { at: .49, kind: 'groundBurst', offsets: [-132, 0, 132], radius: 54, duration: .34, color: '#ffc481' },
+                { at: 1.02, kind: 'wings', speed: 510 }
+            ]
+        }
     ]
     const supportOrigins = [
         { x: arena.x + 113, y: arena.y + 96 },
@@ -128,10 +152,12 @@
             return { ...attack, centers: columns.map(x => ({ x, y: arenaFloor })) }
         }
         const halfDrift = (attack.drift ?? 0) / 2
-        return { ...attack, lanes: columns.map(x => ({
-            origin: { x: x - halfDrift, y: arena.y + 23 },
-            end: { x: x + halfDrift, y: arenaFloor }
-        })) }
+        return {
+            ...attack, lanes: columns.map(x => ({
+                origin: { x: x - halfDrift, y: arena.y + 23 },
+                end: { x: x + halfDrift, y: arenaFloor }
+            }))
+        }
     }
 
     function bladePosition(hazard, life = hazard.life) {
@@ -163,54 +189,54 @@
 
     // Each ledge has independent world coordinates. Shafts and gaps connect them.
     const decks = {
-        reservoir:   { left: 14, right: 2446, y: 2740, depth: 30 },
-        pumpIntake:   { left: 60, right: 530, y: 2640, depth: 24 },
-        returnPipe:   { left: 820, right: 1520, y: 2610, depth: 20 },
-        settling:    { left: 305, right: 999, y: 2503, depth: 26 },
-        bypassRamp:  { left: 1240, right: 2120, y: 2450, depth: 23 },
-        drain:       { left: 14, right: 1886, y: 2300, depth: 30 },
+        reservoir: { left: 14, right: 2446, y: 2740, depth: 30 },
+        pumpIntake: { left: 60, right: 530, y: 2640, depth: 24 },
+        returnPipe: { left: 820, right: 1520, y: 2610, depth: 20 },
+        settling: { left: 305, right: 999, y: 2503, depth: 26 },
+        bypassRamp: { left: 1240, right: 2120, y: 2450, depth: 23 },
+        drain: { left: 14, right: 1886, y: 2300, depth: 30 },
         eastService: { left: 1894, right: 2446, y: 2275, depth: 27 },
-        intake:      { left: 14, right: 438, y: 2200, depth: 34 },
-        trench:      { left: 506, right: 1048, y: 2262, depth: 19 },
-        pumps:       { left: 1190, right: 1886, y: 2150, depth: 32 },
-        eastPump:    { left: 2010, right: 2446, y: 2085, depth: 25 },
-        service:     { left: 191, right: 775, y: 2000, depth: 26 },
+        intake: { left: 14, right: 438, y: 2200, depth: 34 },
+        trench: { left: 506, right: 1048, y: 2262, depth: 19 },
+        pumps: { left: 1190, right: 1886, y: 2150, depth: 32 },
+        eastPump: { left: 2010, right: 2446, y: 2085, depth: 25 },
+        service: { left: 191, right: 775, y: 2000, depth: 26 },
         eastLinkLow: { left: 1720, right: 2180, y: 1997, depth: 20 },
-        flyover:     { left: 670, right: 1250, y: 1888, depth: 15 },
-        eastValve:   { left: 1370, right: 1878, y: 1916, depth: 33 },
-        ductRoom:    { left: 2140, right: 2446, y: 1880, depth: 19 },
-        sump:        { left: 14, right: 425, y: 1760, depth: 36 },
-        beam:        { left: 428, right: 535, y: 1707, depth: 16 },
+        flyover: { left: 670, right: 1250, y: 1888, depth: 15 },
+        eastValve: { left: 1370, right: 1878, y: 1916, depth: 33 },
+        ductRoom: { left: 2140, right: 2446, y: 1880, depth: 19 },
+        sump: { left: 14, right: 425, y: 1760, depth: 36 },
+        beam: { left: 428, right: 535, y: 1707, depth: 16 },
         batteryWalk: { left: 1935, right: 2280, y: 1725, depth: 23 },
-        junction:    { left: 470, right: 1080, y: 1640, depth: 24 },
-        switchgear:  { left: 1120, right: 1570, y: 1705, depth: 28 },
-        eastRelay:   { left: 1428, right: 1886, y: 1510, depth: 32 },
-        eastBay:     { left: 2050, right: 2446, y: 1490, depth: 21 },
-        overflow:    { left: 14, right: 460, y: 1508, depth: 21 },
+        junction: { left: 470, right: 1080, y: 1640, depth: 24 },
+        switchgear: { left: 1120, right: 1570, y: 1705, depth: 28 },
+        eastRelay: { left: 1428, right: 1886, y: 1510, depth: 32 },
+        eastBay: { left: 2050, right: 2446, y: 1490, depth: 21 },
+        overflow: { left: 14, right: 460, y: 1508, depth: 21 },
         transformer: { left: 355, right: 780, y: 1405, depth: 30 },
-        gallery:     { left: 725, right: 1330, y: 1285, depth: 24 },
-        relayRoof:   { left: 2100, right: 2446, y: 1325, depth: 22 },
-        store:       { left: 1380, right: 1886, y: 1210, depth: 23 },
-        conduit:     { left: 475, right: 820, y: 1115, depth: 17 },
-        eastBridge:  { left: 1745, right: 2255, y: 1110, depth: 24 },
+        gallery: { left: 725, right: 1330, y: 1285, depth: 24 },
+        relayRoof: { left: 2100, right: 2446, y: 1325, depth: 22 },
+        store: { left: 1380, right: 1886, y: 1210, depth: 23 },
+        conduit: { left: 475, right: 820, y: 1115, depth: 17 },
+        eastBridge: { left: 1745, right: 2255, y: 1110, depth: 24 },
         serviceLanding: { left: 1430, right: 1638, y: 1096, depth: 18, catwalk: true },
-        archive:     { left: 14, right: 548, y: 1000, depth: 31 },
+        archive: { left: 14, right: 548, y: 1000, depth: 31 },
         hoistReturn: { left: 1310, right: 1668, y: 971, depth: 20, catwalk: true },
-        crossbeam:   { left: 637, right: 1132, y: 963, depth: 21 },
+        crossbeam: { left: 637, right: 1132, y: 963, depth: 21 },
         antennaHall: { left: 1870, right: 2446, y: 890, depth: 25 },
-        hoist:       { left: 1055, right: 1605, y: 850, depth: 21 },
-        westRelay:   { left: 14, right: 385, y: 793, depth: 37 },
-        eastRoof:    { left: 1480, right: 1886, y: 708, depth: 31 },
+        hoist: { left: 1055, right: 1605, y: 850, depth: 21 },
+        westRelay: { left: 14, right: 385, y: 793, depth: 37 },
+        eastRoof: { left: 1480, right: 1886, y: 708, depth: 31 },
         signalSpine: { left: 1975, right: 2446, y: 682, depth: 20 },
-        crane:       { left: 1000, right: 1360, y: 622, depth: 15 },
-        skybridge:   { left: 1680, right: 2150, y: 566, depth: 19 },
-        antenna:     { left: 520, right: 1050, y: 522, depth: 23 },
-        loft:        { left: 14, right: 460, y: 452, depth: 32 },
-        crown:       { left: 1270, right: 1690, y: 379, depth: 31 },
-        westBridge:  { left: 355, right: 920, y: 366, depth: 21 },
-        signalDeck:  { left: 800, right: 1708, y: 280, depth: 18 },
-        roofCross:   { left: 1530, right: 2110, y: 217, depth: 21 },
-        roofGate:    { left: 1980, right: 2310, y: 105, depth: 28 }
+        crane: { left: 1000, right: 1360, y: 622, depth: 15 },
+        skybridge: { left: 1680, right: 2150, y: 566, depth: 19 },
+        antenna: { left: 520, right: 1050, y: 522, depth: 23 },
+        loft: { left: 14, right: 460, y: 452, depth: 32 },
+        crown: { left: 1270, right: 1690, y: 379, depth: 31 },
+        westBridge: { left: 355, right: 920, y: 366, depth: 21 },
+        signalDeck: { left: 800, right: 1708, y: 280, depth: 18 },
+        roofCross: { left: 1530, right: 2110, y: 217, depth: 21 },
+        roofGate: { left: 1980, right: 2310, y: 105, depth: 28 }
     }
 
     const shafts = [
@@ -249,18 +275,24 @@
 
     const relaysPerGroup = 2
     const relayGroups = [
-        { name: '水路联锁', nodes: [
-            { ...at('settling', 752, 22), name: '沉砂池中继' },
-            { ...at('eastPump', 2360, 22), name: '回水泵房中继' }
-        ] },
-        { name: '电台联锁', nodes: [
-            { ...at('eastRelay', 1819, 22), name: '东翼中继' },
-            { ...at('relayRoof', 2390, 22), name: '备用电台中继' }
-        ] },
-        { name: '测向联锁', nodes: [
-            { ...at('westRelay', 95, 22), name: '旧实验室中继' },
-            { ...at('roofCross', 1820, 22), name: '测向台中继' }
-        ] }
+        {
+            name: '水路联锁', nodes: [
+                { ...at('settling', 752, 22), name: '沉砂池中继' },
+                { ...at('eastPump', 2360, 22), name: '回水泵房中继' }
+            ]
+        },
+        {
+            name: '电台联锁', nodes: [
+                { ...at('eastRelay', 1819, 22), name: '东翼中继' },
+                { ...at('relayRoof', 2390, 22), name: '备用电台中继' }
+            ]
+        },
+        {
+            name: '测向联锁', nodes: [
+                { ...at('westRelay', 95, 22), name: '旧实验室中继' },
+                { ...at('roofCross', 1820, 22), name: '测向台中继' }
+            ]
+        }
     ]
     const relays = relayGroups.flatMap(({ nodes }, group) => nodes.map(node => ({ ...node, group, color: mint })))
     const allRelays = (1 << relays.length) - 1
@@ -374,26 +406,32 @@
     const echoRifleCooldown = .075
     // Each district deals all eight items from its quota to distinct platforms.
     const supplyDistricts = [
-        { quota: { ammo: 4, shield: 1, pulse: 1, flash: 1, guard: 1 }, spots: [
-            ['pumpIntake', 365], ['returnPipe', 1400], ['settling', 650], ['bypassRamp', 1750], ['intake', 225],
-            ['trench', 850], ['pumps', 1640], ['eastService', 2315], ['eastPump', 2120], ['service', 500]
-        ] },
-        { quota: { ammo: 3, shield: 1, pulse: 1, flash: 1, echo: 1, weapon: 1 }, spots: [
-            ['flyover', 1048], ['eastLinkLow', 1900], ['sump', 162], ['junction', 650], ['switchgear', 1320],
-            ['batteryWalk', 1980], ['eastRelay', 1770], ['overflow', 315], ['transformer', 533], ['eastBay', 2348]
-        ] },
-        { quota: { ammo: 3, shield: 1, pulse: 1, flash: 1, echo: 1, slow: 1 }, spots: [
-            ['store', 1630], ['relayRoof', 2138], ['archive', 370], ['crossbeam', 731], ['hoist', 1320],
-            ['antennaHall', 2200], ['westRelay', 280], ['antenna', 598], ['signalSpine', 2165],
-            ['signalDeck', 1150], ['roofCross', 1840]
-        ] }
+        {
+            quota: { ammo: 4, shield: 1, pulse: 1, flash: 1, guard: 1 }, spots: [
+                ['pumpIntake', 365], ['returnPipe', 1400], ['settling', 650], ['bypassRamp', 1750], ['intake', 225],
+                ['trench', 850], ['pumps', 1640], ['eastService', 2315], ['eastPump', 2120], ['service', 500]
+            ]
+        },
+        {
+            quota: { ammo: 3, shield: 1, pulse: 1, flash: 1, echo: 1, weapon: 1 }, spots: [
+                ['flyover', 1048], ['eastLinkLow', 1900], ['sump', 162], ['junction', 650], ['switchgear', 1320],
+                ['batteryWalk', 1980], ['eastRelay', 1770], ['overflow', 315], ['transformer', 533], ['eastBay', 2348]
+            ]
+        },
+        {
+            quota: { ammo: 3, shield: 1, pulse: 1, flash: 1, echo: 1, slow: 1 }, spots: [
+                ['store', 1630], ['relayRoof', 2138], ['archive', 370], ['crossbeam', 731], ['hoist', 1320],
+                ['antennaHall', 2200], ['westRelay', 280], ['antenna', 598], ['signalSpine', 2165],
+                ['signalDeck', 1150], ['roofCross', 1840]
+            ]
+        }
     ]
 
     function shuffled(values, random) {
         const order = [...values]
         for (let i = order.length - 1; i > 0; i--) {
             const j = Math.floor(random() * (i + 1))
-            ;[order[i], order[j]] = [order[j], order[i]]
+                ;[order[i], order[j]] = [order[j], order[i]]
         }
         return order
     }
@@ -515,24 +553,32 @@
     }
 
     const stories = {
-        entry: { title: '湖大旧信号站', chapter: '第 5 关 · 湘江之后', duration: 11.5, lines: [
-            [0, '湖大值班员', '停火广播两岸都收到了。前锋，湖大山顶旧站还在用备用信号重复旧指令。'],
-            [3.4, '前锋', '我进机廊。旧站的控制回路怎么走？'],
-            [6.5, '湖大值班员', '中继按水路、电台、测向三组联锁。每组接通两处才会给下一组送电。']
-        ] },
-        transfer: { title: '山顶回授舱', chapter: '中继接通 · 正在传送', duration: 3.35, lines: [
-            [0, '旧站终端', '六处中继已联锁。启动独立舱转接。'],
-            [1.55, '湖大值班员', '回授机还在运行。等它开核心，再打。']
-        ] },
-        transform: { title: '飞行核心升空', chapter: '岳麓回授机 · 第二阶段', duration: 3.9, lines: [
-            [.42, '旧站终端', '已补给 50 发步枪弹。地面机体正在释放飞行核心。'],
-            [2.1, '湖大值班员', '外壳脱落了。瞄准升空的核心，等它打开。']
-        ] },
-        exit: { title: '一路安静', chapter: '第五关完结 · 湖大旧站', duration: 10, lines: [
-            [0, '旧站终端', '旧指令已注销。山顶回线切换至停火广播。'],
-            [3, '湖大值班员', '这回没有回声了。明早一起从湘江桥走吧。'],
-            [6.4, '前锋', '好。你也别值夜班了。']
-        ] }
+        entry: {
+            title: '湖大旧信号站', chapter: '第 5 关 · 湘江之后', duration: 11.5, lines: [
+                [0, '湖大值班员', '停火广播两岸都收到了。前锋，湖大山顶旧站还在用备用信号重复旧指令。'],
+                [3.4, '前锋', '我进机廊。旧站的控制回路怎么走？'],
+                [6.5, '湖大值班员', '中继按水路、电台、测向三组联锁。每组接通两处才会给下一组送电。']
+            ]
+        },
+        transfer: {
+            title: '山顶回授舱', chapter: '中继接通 · 正在传送', duration: 3.35, lines: [
+                [0, '旧站终端', '六处中继已联锁。启动独立舱转接。'],
+                [1.55, '湖大值班员', '回授机还在运行。等它开核心，再打。']
+            ]
+        },
+        transform: {
+            title: '飞行核心升空', chapter: '岳麓回授机 · 第二阶段', duration: 3.9, lines: [
+                [.42, '旧站终端', '已补给 50 发步枪弹。地面机体正在释放飞行核心。'],
+                [2.1, '湖大值班员', '外壳脱落了。瞄准升空的核心，等它打开。']
+            ]
+        },
+        exit: {
+            title: '一路安静', chapter: '第五关完结 · 湖大旧站', duration: 10, lines: [
+                [0, '旧站终端', '旧指令已注销。山顶回线切换至停火广播。'],
+                [3, '湖大值班员', '这回没有回声了。明早一起从湘江桥走吧。'],
+                [6.4, '前锋', '好。你也别值夜班了。']
+            ]
+        }
     }
 
     function overlap(a0, a1, b0, b1) { return a1 > b0 && a0 < b1 }
@@ -1721,7 +1767,7 @@
             for (const side of [-1, 1]) {
                 const rotor = x + side * wing
                 scenery.polygon('#39454e', [[x, y - 13], [rotor, y - 18], [rotor + side * 8, y - 2],
-                    [rotor, y + 8], [x, y + 16]])
+                [rotor, y + 8], [x, y + 16]])
                 this.box(ctx, '#8f4d53', rotor - 13, y - 13, 26, 15)
                 this.box(ctx, '#c98d78', rotor - 16, y - 14, 32, 4)
                 this.box(ctx, '#263e57', rotor - 10, y + 7, 20, 10)
@@ -1729,7 +1775,7 @@
                 this.box(ctx, '#cef4ff', rotor - 3, y + 16, 6, thrust - 3)
             }
             scenery.polygon('#56343e', [[x - 32, y - 13], [x - 18, y - 24], [x + 22, y - 24],
-                [x + 33, y - 8], [x + 22, y + 19], [x - 23, y + 19]])
+            [x + 33, y - 8], [x + 22, y + 19], [x - 23, y + 19]])
             this.box(ctx, hit ? '#ffdbcb' : '#bf6662', x - 18, y - 21, 39, 5)
             this.box(ctx, '#192b3d', x - 17, y - 10, 34, 22)
             this.box(ctx, exposed ? mint : warning ? amber : violet, x - 12, y - 6, 24, 14)
@@ -1874,11 +1920,11 @@
                 this.box(ctx, color, x - 17, y - 12, 34, 3)
                 if (kind === 'pulse') {
                     renderer.scenery.polygon('#318bc2', [[x - 9, y - 7], [x + 9, y - 7],
-                        [x + 7, y + 3], [x, y + 9], [x - 7, y + 3]])
+                    [x + 7, y + 3], [x, y + 9], [x - 7, y + 3]])
                     this.box(ctx, color, x - 4, y - 4, 8, 5)
                 } else if (kind === 'flash') {
                     renderer.scenery.polygon(color, [[x - 2, y - 8], [x + 6, y - 8], [x + 2, y - 1],
-                        [x + 8, y - 1], [x - 3, y + 10], [x - 1, y + 3], [x - 7, y + 3]])
+                    [x + 8, y - 1], [x - 3, y + 10], [x - 1, y + 3], [x - 7, y + 3]])
                 } else {
                     for (const offset of [-7, 1]) {
                         this.box(ctx, color, x + offset, y - 6, 5, 13)
@@ -2085,8 +2131,10 @@
                     const right = (y < hud.bottom + 35 ? hud.x : width) - captionMargin
                     x = clamp(anchorX + (alongHorizontal ? offset * 1.8 : 0), captionMargin, right)
                     const textY = y < 172 ? y + 29 : y - 19
-                    const bounds = { left: x - halfCaption - 2, right: x + halfCaption + 2,
-                        top: Math.min(y - 13, textY - 13), bottom: Math.max(y + 13, textY + 4) }
+                    const bounds = {
+                        left: x - halfCaption - 2, right: x + halfCaption + 2,
+                        top: Math.min(y - 13, textY - 13), bottom: Math.max(y + 13, textY + 4)
+                    }
                     if (free(bounds)) {
                         placed.push(bounds)
                         captionY = textY
@@ -2152,9 +2200,9 @@
                 if (!this.visible(x, y, w, h)) continue
                 const base = y + h
                 scenery.polygon(color, [[x, y + 58], [x + 71, y], [x + w - 100, y + 26],
-                    [x + w, y + 104], [x + w, base - 72], [x + w - 94, base], [x, base - 24]])
+                [x + w, y + 104], [x + w, base - 72], [x + w - 94, base], [x, base - 24]])
                 scenery.polygon(inner, [[x + 26, y + 82], [x + 83, y + 31], [x + w - 106, y + 58],
-                    [x + w - 23, y + 136], [x + w - 23, base - 93], [x + w - 106, base - 27], [x + 26, base - 49]])
+                [x + w - 23, y + 136], [x + w - 23, base - 93], [x + w - 106, base - 27], [x + 26, base - 49]])
                 this.line(ctx, x + 74, y + 31, x + w - 101, y + 55, beam, 6)
                 for (const offset of lights) {
                     const px = x + offset
@@ -2164,7 +2212,7 @@
                     this.box(ctx, '#303037', px - 23, lamp - 8, 46, 10)
                     this.box(ctx, '#c98958', px - 17, lamp + 2, 34, 4)
                     scenery.polygon('#e9a16f19', [[px - 17, lamp + 6], [px + 17, lamp + 6],
-                        [px + 66, lamp + 180], [px - 66, lamp + 180]])
+                    [px + 66, lamp + 180], [px - 66, lamp + 180]])
                     if (!this.game.view.reduceMotion.matches) {
                         const drift = (time * 9 + offset) % 67
                         this.box(ctx, '#f4be7964', px - 31 + drift, lamp + 97, 3, 2)

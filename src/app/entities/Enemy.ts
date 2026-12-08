@@ -71,6 +71,7 @@ export class Enemy extends Entity implements ActorView {
     ) {
         super(x, y, 22, 19, hp)
         this.game = game
+        this.addTag('enemy')
         this.id = id
         this.type = type
         this.phase = 'idle'
@@ -243,6 +244,31 @@ export class Enemy extends Entity implements ActorView {
         const box = this.hitbox(hullOnly)
         return Math.abs(this.x - shot.x) <= box.halfWidth
             && Math.abs(this.y - shot.y) <= box.halfHeight
+    }
+
+    // Collision callbacks: `CollisionManager` already tested the hitbox
+
+    /** A bullet reached this robot; armour stops it, exposed cores take damage. */
+    public onShotHit(shot: Bullet): boolean {
+        const game = this.game
+        if (!game) return false
+        const armored = this.armored && this.phase !== 'exposed'
+        if (armored) {
+            game.combatImpact('armor', shot.x, shot.y)
+            shot.life = 0
+            return true
+        }
+        shot.contacts?.add(this.id)
+        game.damageEnemy(this, shot.x, shot.y, shot.power)
+        return true
+    }
+
+    /** A rocket blast reached this robot. */
+    public onBlast(_x: number, _y: number, _radius: number): void {
+        const game = this.game
+        if (!game) return
+        const points = !this.armored ? 8 : this.phase === 'exposed' ? 10 : 2
+        game.damageEnemy(this, this.x, this.y, points)
     }
 
     public update(delta: number): void {

@@ -4124,6 +4124,20 @@ class ModHost {
                 utils: { ObjectPool: LibObjectPool, Orderclock: LibOrderclock, StateMachine: LibStateMachine, basic: LibBasic, ensure: LibEnsure, event: LibEvent, frame: LibFrame, router: LibRouter, setmap: LibSetmap, sound: LibSound },
                 game2d: { math: LibMath, base: LibBase, motion: LibMotion, view: LibView, canvas: LibCanvas, input: LibInput }
             },
+            collisions: {
+                allow: (first, second) => { game.collisions.allow(first, second); },
+                block: (first, second) => { game.collisions.block(first, second); },
+                allows: (first, second) => game.collisions.allows(first, second),
+                define: (first, second, test, resolve) => {
+                    game.collisions.define(first, second, test, resolve);
+                },
+                tagEnemy: (id, tag, active = true) => {
+                    const enemy = game.enemies.find(item => item.id === id);
+                    if (enemy)
+                        enemy.setTag(tag, active);
+                },
+                tagPlayer: (tag, active = true) => { game.player.setTag(tag, active); }
+            },
             log: (message, ...rest) => console.log(`[mod:${entry.entry.id}]`, message, ...rest),
             notice: (text, seconds) => game.director.notice(text, seconds),
             addScore: points => game.awardScore(points),
@@ -4144,12 +4158,23 @@ class ModHost {
                 game.player.y = bound(y, 0, GROUND);
                 game.player.velocity.y = 0;
             },
-            spawnEnemy: (kind, x, y, hp) => { game.spawnEnemy(kind, x, y, hp); },
-            spawnEnemies: specs => {
-                for (const spec of specs)
-                    game.spawnEnemy(spec.kind, spec.x, spec.y, spec.hp ?? 3);
+            spawnEnemy: (kind, x, y, hp, tags) => {
+                const enemy = game.spawnEnemy(kind, x, y, hp);
+                for (const tag of tags ?? [])
+                    enemy.addTag(tag);
             },
-            spawnPickup: (kind, x, y, amount) => { game.spawnPickup(kind, x, y, amount); },
+            spawnEnemies: specs => {
+                for (const spec of specs) {
+                    const enemy = game.spawnEnemy(spec.kind, spec.x, spec.y, spec.hp ?? 3);
+                    for (const tag of spec.tags ?? [])
+                        enemy.addTag(tag);
+                }
+            },
+            spawnPickup: (kind, x, y, amount, tags) => {
+                const pickup = game.spawnPickup(kind, x, y, amount);
+                for (const tag of tags ?? [])
+                    pickup.addTag(tag);
+            },
             enemies: () => game.enemies.map(enemy => ({
                 id: enemy.id,
                 type: enemy.type,
@@ -4158,7 +4183,8 @@ class ModHost {
                 hp: enemy.hp,
                 maxHp: enemy.maxHp,
                 phase: enemy.phase,
-                destroyed: enemy.destroyed
+                destroyed: enemy.destroyed,
+                tags: [...enemy.tags]
             })),
             replaceLevels: levels => this.replaceLevelsFor(entry, levels),
             patchLevel: (index, patch) => this.patchFor(entry, index, patch),
@@ -5364,6 +5390,7 @@ class GameObject {
         this.position = new Vector2D(x, y);
         this.size = new Vector2D(width, height);
         this.alive = true;
+        this.tags = new Set();
     }
     get x() {
         return this.position.x;
@@ -5391,6 +5418,50 @@ class GameObject {
     overlaps(other) {
         return Math.abs(this.x - other.x) < (this.w + other.w) / 2
             && Math.abs(this.y - other.y) < (this.h + other.h) / 2;
+    }
+    /** True when this object carries the tag. */
+    hasTag(tag) {
+        return this.tags.has(tag);
+    }
+    /** Attach a collision tag. */
+    addTag(tag) {
+        this.tags.add(tag);
+        return this;
+    }
+    /** Detach a collision tag. */
+    removeTag(tag) {
+        this.tags.delete(tag);
+        return this;
+    }
+    /** Attach or detach a tag in one call. */
+    setTag(tag, active) {
+        if (active)
+            this.tags.add(tag);
+        else
+            this.tags.delete(tag);
+        return this;
+    }
+    /**
+     * Projectile collision callback. `CollisionManager` calls this after it has
+     * detected the overlap; return true when the projectile was consumed.
+     */
+    onShotHit(_shot, _hullOnly = false) {
+        return false;
+    }
+    /** Body collision callback, used for contact damage and orb impacts. */
+    onBodyContact(_other) {
+        // Static objects ignore bodies by default.
+    }
+    /** Explosion callback, called once when a blast covers this object. */
+    onBlast(_x, _y, _radius) {
+        // Only damageable objects react to blasts.
+    }
+    /**
+     * Pickup collision callback, called on the collector. Return true when the
+     * item was consumed and should leave the world.
+     */
+    onCollect(_pickup, _slot) {
+        return false;
     }
 }
     __exports.GameObject = GameObject;
@@ -5444,6 +5515,7 @@ class Bullet extends Entity {
         this.velocity.set(velocity);
         this.life = life;
         this.hostile = hostile;
+        this.addTag(options.rocket ? 'rocket' : hostile ? 'enemy-shot' : 'player-shot');
         this.rocket = options.rocket ?? false;
         this.wave = options.wave ?? false;
         this.weapon = options.weapon ?? '';
@@ -5733,6 +5805,7 @@ class Enemy extends Entity {
     constructor(game, id, type, x, y, hp, direction = -1) {
         super(x, y, 22, 19, hp);
         this.game = game;
+        this.addTag('enemy');
         this.id = id;
         this.type = type;
         this.phase = 'idle';
@@ -5891,6 +5964,30 @@ class Enemy extends Entity {
         const box = this.hitbox(hullOnly);
         return Math.abs(this.x - shot.x) <= box.halfWidth
             && Math.abs(this.y - shot.y) <= box.halfHeight;
+    }
+    // Collision callbacks: `CollisionManager` already tested the hitbox
+    /** A bullet reached this robot; armour stops it, exposed cores take damage. */
+    onShotHit(shot) {
+        const game = this.game;
+        if (!game)
+            return false;
+        const armored = this.armored && this.phase !== 'exposed';
+        if (armored) {
+            game.combatImpact('armor', shot.x, shot.y);
+            shot.life = 0;
+            return true;
+        }
+        shot.contacts?.add(this.id);
+        game.damageEnemy(this, shot.x, shot.y, shot.power);
+        return true;
+    }
+    /** A rocket blast reached this robot. */
+    onBlast(_x, _y, _radius) {
+        const game = this.game;
+        if (!game)
+            return;
+        const points = !this.armored ? 8 : this.phase === 'exposed' ? 10 : 2;
+        game.damageEnemy(this, this.x, this.y, points);
     }
     update(delta) {
         const game = this.game;
@@ -8347,6 +8444,330 @@ class AudioManager {
     __exports.AudioManager = AudioManager;
 })
 
+__define("output/src/app/systems/CollisionManager.js", (__exports, __require) => {
+const { ARMOR_CONTACT_HEIGHT, ARMOR_CONTACT_WIDTH, ENEMY_CONTACT_HEIGHT, ENEMY_CONTACT_WIDTH, GROUND, H, ORB_HIT_RADIUS, ORB_SHOT_RADIUS } = __require("output/src/app/Constants.js");
+const { bound } = __require("output/lib/game2d/math.js");
+const { UnorderedPairSet } = __require("output/lib/utils/setmap.js");
+/**
+ * Tag driven collision manager.
+ *
+ * Objects carry one or more `CollisionTag`s on `GameObject`. The manager owns
+ * the set of tag pairs that are allowed to resolve, seeded once when the game
+ * starts, and dispatches any overlap to the objects through their `on...`
+ * callbacks. Mods may allow, block or redefine a pair at runtime.
+ */
+class CollisionManager {
+    constructor(game) {
+        this.game = game;
+        this.pairs = new UnorderedPairSet();
+        this.rules = new Map();
+        this.configure();
+    }
+    /** Register a rule and allow its tag pair. */
+    define(first, second, test, resolve) {
+        this.rules.set(this.pairKey(first, second), { first, second, test, resolve });
+        this.pairs.add(first, second);
+    }
+    /** Allow a tag pair, falling back to box overlap and body contact. */
+    allow(first, second) {
+        const key = this.pairKey(first, second);
+        if (!this.rules.has(key)) {
+            this.rules.set(key, {
+                first,
+                second,
+                test: (a, b) => a.overlaps(b),
+                resolve: (a, b) => {
+                    a.onBodyContact(b);
+                    b.onBodyContact(a);
+                }
+            });
+        }
+        this.pairs.add(first, second);
+    }
+    /** Disable a tag pair without discarding its rule. */
+    block(first, second) {
+        return this.pairs.delete(first, second);
+    }
+    /** True when the tag pair is currently resolved. */
+    allows(first, second) {
+        return this.pairs.has(first, second);
+    }
+    /** Run the rule bound to any tag pair shared by the two objects. */
+    resolvePair(first, second) {
+        for (const tagA of first.tags) {
+            for (const tagB of second.tags) {
+                if (!this.pairs.has(tagA, tagB))
+                    continue;
+                const rule = this.rules.get(this.pairKey(tagA, tagB));
+                if (!rule)
+                    continue;
+                if (tagA === rule.first && tagB === rule.second) {
+                    if (!rule.test(first, second))
+                        continue;
+                    rule.resolve(first, second);
+                    return true;
+                }
+                if (tagA === rule.second && tagB === rule.first) {
+                    if (!rule.test(second, first))
+                        continue;
+                    rule.resolve(second, first);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    /** Advance projectiles and resolve every impact they cause. */
+    updateShots(delta) {
+        if (this.game.mirroring) {
+            this.updateMirroredShots(delta);
+            return;
+        }
+        const targets = this.shotTargets();
+        for (const shot of this.game.shots) {
+            const startX = shot.x;
+            const startY = shot.y;
+            const step = shot.hostile && this.game.slowTime > 0 ? delta * .6 : delta;
+            shot.update(step);
+            if (shot.hasTag('rocket')) {
+                this.resolveRocket(shot, startY);
+                if (this.game.mode !== 'playing')
+                    break;
+                continue;
+            }
+            if (!shot.hostile && !shot.contacts
+                && this.interceptOrb(startX, startY, shot.x, shot.y)) {
+                shot.life = 0;
+                continue;
+            }
+            if (shot.life <= 0 || (this.allows(this.shotTag(shot), 'terrain')
+                && (shot.y > GROUND && this.game.isFloor(shot.x) || shot.y < -20))) {
+                shot.life = 0;
+                continue;
+            }
+            for (const target of targets) {
+                this.resolvePair(shot, target);
+                if (shot.life <= 0 || this.game.mode !== 'playing')
+                    break;
+            }
+            if (this.game.mode !== 'playing')
+                break;
+        }
+        this.game.shots = this.game.shots.filter(shot => shot.life > 0);
+    }
+    /** Mirror client: only the local player is hit tested against host shots. */
+    updateMirroredShots(delta) {
+        const player = this.game.player;
+        for (const shot of this.game.shots) {
+            const step = shot.hostile && this.game.slowTime > 0 ? delta * .6 : delta;
+            shot.update(step);
+            if (!shot.hostile || player.dead)
+                continue;
+            this.resolvePair(shot, player);
+        }
+        this.game.shots = this.game.shots.filter(shot => shot.life > 0);
+    }
+    /** Hostile and friendly projectile targets, in resolution order. */
+    shotTargets() {
+        const targets = [this.game.player];
+        for (const enemy of this.game.enemies)
+            targets.push(enemy);
+        for (const pickup of this.game.supplies)
+            targets.push(pickup);
+        for (const pickup of this.game.gearPickups)
+            targets.push(pickup);
+        if (this.game.rocketPickup)
+            targets.push(this.game.rocketPickup);
+        for (const platform of this.game.platforms)
+            targets.push(platform);
+        return targets;
+    }
+    /** Rocket impact: one detonation for terrain, platforms or a robot hull. */
+    resolveRocket(shot, startY) {
+        const game = this.game;
+        const escaped = shot.life <= 0 || shot.y < -20 || shot.y > H + 20
+            || shot.x < 0 || shot.x > game.level.end;
+        const floor = shot.y > GROUND && game.isFloor(shot.x);
+        if (this.allows('rocket', 'terrain') && (floor || escaped)) {
+            this.detonateShot(shot);
+            return;
+        }
+        const hitsPlatform = shot.velocity.y > 0 && game.platforms.some(platform => startY <= platform.y && shot.y >= platform.y
+            && shot.x >= platform.x && shot.x <= platform.x + platform.w);
+        if (this.allows('rocket', 'platform') && hitsPlatform) {
+            this.detonateShot(shot);
+            return;
+        }
+        if (this.allows('rocket', 'enemy') && game.enemies.some(enemy => enemy.touches(shot, true))) {
+            this.detonateShot(shot);
+        }
+    }
+    detonateShot(shot) {
+        shot.life = 0;
+        this.game.detonate(shot.x, shot.y);
+    }
+    /** Resolve one bullet against one robot; host only. */
+    hitEnemy(shot, enemy) {
+        if (!this.allows('player-shot', 'enemy'))
+            return false;
+        if (!this.bulletTouchesEnemy(shot, enemy))
+            return false;
+        return enemy.onShotHit(shot);
+    }
+    /** Intercept friendly fire with the warden's energy orbs. */
+    interceptOrb(startX, startY, endX, endY) {
+        if (!this.allows('player-shot', 'orb'))
+            return false;
+        const dx = endX - startX;
+        const dy = endY - startY;
+        const travelSquared = dx * dx + dy * dy;
+        if (!travelSquared)
+            return false;
+        let target = null;
+        let closest = Infinity;
+        for (const orb of this.game.energyOrbs) {
+            if (orb.life <= 0)
+                continue;
+            const t = bound(((orb.x - startX) * dx + (orb.y - startY) * dy) / travelSquared, 0, 1);
+            const gapX = startX + t * dx - orb.x;
+            const gapY = startY + t * dy - orb.y;
+            if (gapX * gapX + gapY * gapY > ORB_SHOT_RADIUS * ORB_SHOT_RADIUS || t >= closest)
+                continue;
+            target = orb;
+            closest = t;
+        }
+        if (!target)
+            return false;
+        this.game.breakEnergyOrb(target);
+        return true;
+    }
+    /** Contact damage from one robot. */
+    resolveEnemyContact(enemy) {
+        this.resolvePair(enemy, this.game.player);
+    }
+    /** Contact between an energy orb and the local body. */
+    resolveOrbContact(orb) {
+        return this.resolvePair(orb, this.game.player);
+    }
+    /** Everything caught inside a rocket blast. */
+    resolveBlast(blast) {
+        for (const enemy of this.game.enemies)
+            this.resolvePair(blast, enemy);
+        this.resolvePair(blast, this.game.player);
+        if (!this.allows('blast', 'player'))
+            return;
+        // Remote bodies are not objects, so their share is applied explicitly.
+        for (const combatant of this.game.combatants()) {
+            if (combatant.dead || combatant.id === this.game.net.id)
+                continue;
+            if (Math.hypot(combatant.x - blast.x, combatant.y - 23 - blast.y) > blast.radius)
+                continue;
+            this.game.net.sendDamage(combatant.id, '火箭爆炸');
+        }
+    }
+    /** Collect every drop the body overlaps, according to the tag rules. */
+    collectPickups() {
+        const items = [...this.game.supplies, ...this.game.gearPickups];
+        if (this.game.rocketPickup)
+            items.push(this.game.rocketPickup);
+        for (const pickup of items)
+            this.resolvePair(pickup, this.game.player);
+    }
+    /** Seed the rules once when the game starts. */
+    configure() {
+        this.define('player', 'enemy', (player, enemy) => this.playerTouchesEnemy(player, enemy), (player, enemy) => player.onBodyContact(enemy));
+        this.define('player', 'enemy-shot', (player, shot) => this.hitsPlayer(shot), (player, shot) => {
+            const bullet = shot;
+            bullet.life = 0;
+            player.onShotHit(bullet);
+        });
+        this.define('enemy', 'player-shot', (enemy, shot) => this.bulletTouchesEnemy(shot, enemy), (enemy, shot) => {
+            const bullet = shot;
+            if (!this.game.hitEnemy(bullet, enemy))
+                return;
+            if (!bullet.contacts)
+                bullet.life = 0;
+        });
+        this.define('orb', 'player', (orb, player) => this.orbTouchesPlayer(orb, player), (orb, player) => player.onBodyContact(orb));
+        this.define('pickup', 'player', (pickup, player) => pickup.touches(player), (pickup, player) => {
+            const item = pickup;
+            if (player.onCollect(item, item.slot))
+                this.removePickup(item, item.slot);
+        });
+        this.define('blast', 'enemy', (blast, enemy) => this.blastTouchesEnemy(blast, enemy), (blast, enemy) => {
+            const area = blast;
+            enemy.onBlast(area.x, area.y, area.radius);
+        });
+        this.define('blast', 'player', (blast, player) => this.blastTouchesPlayer(blast, player), (blast, player) => {
+            const area = blast;
+            player.onBlast(area.x, area.y, area.radius);
+        });
+        // Environment and interception pairs are checked by the shot passes
+        // rather than the generic object loop, so enabling them is enough.
+        this.allow('player-shot', 'terrain');
+        this.allow('enemy-shot', 'terrain');
+        this.allow('player-shot', 'orb');
+        this.allow('rocket', 'terrain');
+        this.allow('rocket', 'platform');
+        this.allow('rocket', 'enemy');
+    }
+    removePickup(pickup, slot) {
+        if (slot === 'rocket')
+            this.game.rocketPickup = null;
+        else if (slot === 'gear')
+            this.game.gearPickups = this.game.gearPickups.filter(item => item !== pickup);
+        else
+            this.game.supplies = this.game.supplies.filter(item => item !== pickup);
+    }
+    playerTouchesEnemy(player, enemy) {
+        const width = enemy.armored ? ARMOR_CONTACT_WIDTH : ENEMY_CONTACT_WIDTH;
+        const height = enemy.armored ? ARMOR_CONTACT_HEIGHT : ENEMY_CONTACT_HEIGHT;
+        return Math.abs(enemy.x - player.x) < width
+            && Math.abs(enemy.y - (player.y - 23)) < height;
+    }
+    bulletTouchesEnemy(shot, enemy) {
+        if (shot.mirror || this.game.mirroring)
+            return false;
+        if (shot.contacts?.has(enemy.id))
+            return false;
+        return enemy.touches(shot);
+    }
+    hitsPlayer(shot) {
+        const player = this.game.player;
+        const width = (player.prone ? 22 : 15) + (shot.wave ? 12 : 0);
+        const height = player.prone ? 15 : 43;
+        return Math.abs(shot.x - player.x) < width
+            && shot.y > player.y - height && shot.y < player.y;
+    }
+    orbTouchesPlayer(orb, player) {
+        const local = player;
+        if (local.dead)
+            return false;
+        const top = local.y - (local.prone ? 15 : 43);
+        const halfWidth = local.prone ? 22 : 15;
+        const gapX = orb.x - bound(orb.x, local.x - halfWidth, local.x + halfWidth);
+        const gapY = orb.y - bound(orb.y, top, local.y);
+        return gapX * gapX + gapY * gapY <= ORB_HIT_RADIUS * ORB_HIT_RADIUS;
+    }
+    blastTouchesEnemy(blast, enemy) {
+        return !enemy.destroyed && enemy.distanceToPoint(blast.x, blast.y) <= blast.radius;
+    }
+    blastTouchesPlayer(blast, player) {
+        const local = player;
+        if (local.dead)
+            return false;
+        return Math.hypot(local.x - blast.x, local.y - 23 - blast.y) <= blast.radius;
+    }
+    shotTag(shot) {
+        return shot.hasTag('enemy-shot') ? 'enemy-shot' : 'player-shot';
+    }
+    pairKey(first, second) {
+        return first < second ? `${first}|${second}` : `${second}|${first}`;
+    }
+}
+    __exports.CollisionManager = CollisionManager;
+})
+
 __define("output/src/app/systems/KeyBindings.js", (__exports, __require) => {
 /** Actions shown in the editor, in reading order. */
 const KEY_ACTIONS = [
@@ -9371,6 +9792,7 @@ const { GameObject } = __require("output/src/app/core/GameObject.js");
 class Platform extends GameObject {
     constructor(x, y, width, motion = null) {
         super(x, y, width, 13);
+        this.addTag('platform');
         this.homeX = x;
         this.homeY = y;
         this.previousY = y;
@@ -9430,6 +9852,7 @@ class Spark extends GameObject {
 class Blast extends GameObject {
     constructor(x, y, radius, life) {
         super(x, y, radius, radius);
+        this.addTag('blast');
         this.radius = radius;
         this.life = life;
     }
@@ -9456,6 +9879,7 @@ const { Vector2D } = __require("output/lib/game2d/math.js");
 class EnergyOrb extends GameObject {
     constructor(x, y, delay) {
         super(x, y, 11, 11);
+        this.addTag('orb');
         this.id = 0;
         this.age = 0;
         this.delay = delay;
@@ -9491,10 +9915,12 @@ class EnergyOrb extends GameObject {
 
 __define("output/src/app/entities/Pickup.js", (__exports, __require) => {
 const { GameObject } = __require("output/src/app/core/GameObject.js");
+const { GEAR_PICKUP_HEIGHT, GEAR_PICKUP_WIDTH, ROCKET_PICKUP_HEIGHT, ROCKET_PICKUP_WIDTH, SUPPLY_PICKUP_HEIGHT, SUPPLY_PICKUP_WIDTH } = __require("output/src/app/Constants.js");
 /** A floating ammo, shield or equipment drop. */
 class Pickup extends GameObject {
     constructor(x, y, kind, amount = 0, id = -1) {
         super(x, y, 22, 20);
+        this.addTag('pickup');
         this.kind = kind;
         this.amount = amount;
         this.id = id;
@@ -9502,6 +9928,25 @@ class Pickup extends GameObject {
     /** True for the rare chips that grant a temporary ability. */
     get isGear() {
         return this.kind === 'weapon' || this.kind === 'guard' || this.kind === 'slow';
+    }
+    /** World list this drop belongs to, read from its collision tags. */
+    get slot() {
+        if (this.hasTag('launcher'))
+            return 'rocket';
+        if (this.hasTag('gear'))
+            return 'gear';
+        return 'supply';
+    }
+    /** True when a collector overlaps this drop's pickup box. */
+    touches(collector) {
+        const slot = this.slot;
+        const width = slot === 'gear' ? GEAR_PICKUP_WIDTH
+            : slot === 'rocket' ? ROCKET_PICKUP_WIDTH : SUPPLY_PICKUP_WIDTH;
+        const height = slot === 'gear' ? GEAR_PICKUP_HEIGHT
+            : slot === 'rocket' ? ROCKET_PICKUP_HEIGHT : SUPPLY_PICKUP_HEIGHT;
+        const bodyY = slot === 'supply' ? 22 : 23;
+        return Math.abs(collector.x - this.x) <= width
+            && Math.abs(collector.y - bodyY - this.y) <= height;
     }
     update(_delta) {
         // Drops are static; the renderer adds the bobbing offset.
@@ -9515,6 +9960,9 @@ const { Entity } = __require("output/src/app/core/Entity.js");
 const { Vector2D, bound } = __require("output/lib/game2d/math.js");
 const { CRAWL_SPEED, DAMAGE_SHAKE_DURATION, DAMAGE_SHAKE_INTERVAL, DAMAGE_SHAKE_MAGNITUDE, GRAVITY, GROUND, H, JUMP_SPEED, MAX_SHIELD, RESPAWN_INVINCIBLE, WALK_SPEED } = __require("output/src/app/Constants.js");
 const { Bullet } = __require("output/src/app/entities/Bullet.js");
+const { Enemy } = __require("output/src/app/entities/Enemy.js");
+const { EnergyOrb } = __require("output/src/app/entities/EnergyOrb.js");
+const { keyLabel } = __require("output/src/app/systems/KeyBindings.js");
 /**
  * The player character: movement, aiming and the three weapon modes.
  *
@@ -9526,6 +9974,7 @@ class Player extends Entity {
     constructor(game, x, y, ammo) {
         super(x, y, 26, 43, MAX_SHIELD);
         this.game = game;
+        this.addTag('player');
         this.facing = 1;
         this.angle = 0;
         this.fireAngle = 0;
@@ -9695,6 +10144,111 @@ class Player extends Entity {
             return;
         this.die(cause || source, source, impactX);
     }
+    // Collision callbacks: `CollisionManager` detected the overlap
+    /** Hostile fire reached the body. */
+    onShotHit(shot) {
+        if (this.game.guardTime > 0 && !shot.wave) {
+            this.game.spawnBurst(shot.x, shot.y, '#9af5ed', 7);
+            this.game.playCombatCue('shieldBlock');
+            return true;
+        }
+        const name = shot.wave ? '贴地波'
+            : shot.towerLane === 'middle' ? '中位扫射'
+                : shot.towerLane === 'upper' ? '上层扫射' : '敌弹';
+        this.damage('', name);
+        return true;
+    }
+    /** A robot body or an energy orb touched the player. */
+    onBodyContact(other) {
+        if (other instanceof Enemy) {
+            this.damage('', other.armored ? '首领碰撞' : '训练机碰撞');
+            return;
+        }
+        if (!(other instanceof EnergyOrb))
+            return;
+        if (this.game.mirroring)
+            other.life = 0;
+        else
+            this.game.breakEnergyOrb(other);
+        this.game.spawnBurst(other.x, other.y, '#dbbaff', 10);
+        this.damage('', '能量球');
+    }
+    /** A rocket blast caught the body. */
+    onBlast(_x, _y, _radius) {
+        this.game.director.notice('被自己的爆炸波及 · 护盾 −1', 2.5);
+        this.damage('被自己的火箭爆炸波及，护盾耗尽。', '火箭爆炸');
+    }
+    /** The body overlaps a floating pickup. */
+    onCollect(pickup, slot) {
+        if (slot === 'supply')
+            return this.collectSupply(pickup);
+        if (slot === 'gear')
+            return this.collectGear(pickup);
+        return this.collectRocket(pickup);
+    }
+    /** Ammo and shield packs. */
+    collectSupply(item) {
+        const game = this.game;
+        if (item.kind === 'shield' && this.hp >= MAX_SHIELD)
+            return false;
+        if (item.kind === 'ammo') {
+            this.ammo += item.amount;
+            game.director.notice(`弹药 +${item.amount}`, 1.2);
+        }
+        else {
+            this.hp++;
+        }
+        game.events.emit('pickup:collect', item.kind, item.amount);
+        game.events.emit('pickup:taken', 'supply', item.id);
+        if (item.kind === 'shield')
+            game.events.emit('player:heal', this.hp);
+        game.spawnBurst(item.x, item.y, item.kind === 'ammo' ? '#ffcf80' : '#9df3dd');
+        game.audio.tone(81, .22, .055, 'triangle');
+        return true;
+    }
+    /** Rare gear chips: special ammo, the crest shield and the slow module. */
+    collectGear(item) {
+        const game = this.game;
+        if (item.kind === 'guard' && game.guard)
+            return false;
+        game.collectedGear.add(item.id);
+        game.events.emit('pickup:taken', 'gear', item.id);
+        if (item.kind === 'weapon') {
+            game.specialAmmo += item.amount;
+            const control = game.input.touchControlsVisible
+                ? '点切换武器'
+                : `按 ${keyLabel(game.input.keyFor('special'))} 切换`;
+            game.director.notice(`拾取${game.level.special?.label ?? '特殊武器'} · ${item.amount} 发 · ${control}`, 3.6);
+        }
+        else if (item.kind === 'guard') {
+            game.guard = true;
+            const control = game.input.touchControlsVisible
+                ? '点举盾'
+                : `按 ${keyLabel(game.input.keyFor('guard'))} 举盾`;
+            game.director.notice(`中南校徽盾牌 · ${control} · 抵挡敌弹 1 秒`, 3.6);
+        }
+        else {
+            game.slowTime = item.amount;
+            game.director.notice(`缓速模块 · 机器人和敌弹减速 ${item.amount} 秒`, 3.2);
+        }
+        game.events.emit('pickup:collect', item.kind, item.amount);
+        game.spawnBurst(item.x, item.y, item.kind === 'weapon' ? game.level.special?.color ?? '#b5eaf6' : '#b5eaf6', 18);
+        game.audio.tone(85, .24, .07, 'triangle');
+        return true;
+    }
+    /** The single rocket launcher drop. */
+    collectRocket(item) {
+        const game = this.game;
+        game.events.emit('pickup:collect', 'weapon', 1);
+        game.events.emit('pickup:taken', 'rocket', 0);
+        game.spawnBurst(item.x, item.y, '#ffcb76', 16);
+        game.rocketState = 'held';
+        game.director.notice(game.input.touchControlsVisible
+            ? '拾取火箭筒 · 仅 1 发 · 点切换武器'
+            : `拾取火箭筒 · 仅 1 发 · 按 ${keyLabel(game.input.keyFor('rocket'))} 切换`, 4);
+        game.audio.tone(82, .26, .08, 'triangle');
+        return true;
+    }
     /** Kill the body: it leaves the world and the director shows the prompt. */
     die(cause, source, impactX) {
         const game = this.game;
@@ -9834,17 +10388,17 @@ class Player extends Entity {
 
 __define("output/src/app/Game.js", (__exports, __require) => {
 const { CanvasView } = __require("output/src/app/CanvasView.js");
-const { ARMOR_CONTACT_HEIGHT, ARMOR_CONTACT_WIDTH, CAMERA_LEAD, CLEAR_AWARD_RULES, DEATH_RESPAWN_DELAY, ENEMY_CONTACT_HEIGHT, ENEMY_CONTACT_WIDTH, GROUND, H, MAX_REVIVES, MAX_SHIELD, MELEE_DAMAGE, MISSION_RECEIPT_HOLD, ORB_DEPLOY_DELAY, ORB_DEPLOY_POINTS, ORB_DEPLOY_STAGGER, RESPAWN_INVINCIBLE, ORB_HIT_RADIUS, ORB_LOCK_DURATION, ORB_SHOT_RADIUS, ORB_SPEED, ROCKET_BLAST_LIFE, ROCKET_RADIUS } = __require("output/src/app/Constants.js");
+const { CAMERA_LEAD, CLEAR_AWARD_RULES, DEATH_RESPAWN_DELAY, GROUND, MAX_REVIVES, MAX_SHIELD, MELEE_DAMAGE, MISSION_RECEIPT_HOLD, ORB_DEPLOY_DELAY, ORB_DEPLOY_POINTS, ORB_DEPLOY_STAGGER, RESPAWN_INVINCIBLE, ORB_LOCK_DURATION, ORB_SPEED, ROCKET_BLAST_LIFE, ROCKET_RADIUS } = __require("output/src/app/Constants.js");
 const { LEVELS, MISSION_RECEIPTS } = __require("output/src/app/Data.js");
 const { GameEvents } = __require("output/src/app/core/GameEvents.js");
 const { ModHost } = __require("output/src/app/mods/ModHost.js");
 const { NetLink } = __require("output/src/app/net/NetLink.js");
 const { StageRenderer } = __require("output/src/app/render/StageRenderer.js");
 const { AudioManager } = __require("output/src/app/systems/AudioManager.js");
+const { CollisionManager } = __require("output/src/app/systems/CollisionManager.js");
 const { Director } = __require("output/src/app/systems/Director.js");
 const { Hud } = __require("output/src/app/systems/Hud.js");
 const { InputController } = __require("output/src/app/systems/InputController.js");
-const { keyLabel } = __require("output/src/app/systems/KeyBindings.js");
 const { Camera } = __require("output/src/app/world/Camera.js");
 const { Platform } = __require("output/src/app/world/Platform.js");
 const { Blast, Spark } = __require("output/src/app/entities/Effects.js");
@@ -9869,6 +10423,7 @@ class Game {
         this.camera = new Camera();
         this.renderer = new StageRenderer(this, this.view);
         this.events = new GameEvents();
+        this.collisions = new CollisionManager(this);
         this.net = new NetLink(this);
         this.mods = new ModHost(this, LEVELS);
         this.mode = 'title';
@@ -10048,20 +10603,20 @@ class Game {
         this.supplies = this.level.supplies
             .map(([x, y, kind, amount], id) => ({ x, y, kind, amount, id }))
             .filter(spec => spec.x >= start.x)
-            .map(spec => new Pickup(spec.x, spec.y, spec.kind, spec.amount ?? 0, spec.id));
+            .map(spec => new Pickup(spec.x, spec.y, spec.kind, spec.amount ?? 0, spec.id).addTag('supply'));
         this.platforms = this.level.platforms.map(([x, y, width, motion]) => new Platform(x, y, width, motion ?? null));
         this.levelTime = 0;
         this.updatePlatforms(0);
         this.rocketState = this.checkpoint.rocket;
         this.rocketPickup = this.rocketState === 'ready' && this.level.rocket
-            ? new Pickup(this.level.rocket.x, this.level.rocket.y, 'weapon')
+            ? new Pickup(this.level.rocket.x, this.level.rocket.y, 'weapon').addTag('launcher')
             : null;
         this.rocketArmed = false;
         this.specialArmed = false;
         this.specialAmmo = this.checkpoint.specialAmmo;
         this.collectedGear = new Set(this.checkpoint.collectedGear);
         this.gearPickups = (this.level.gear ?? [])
-            .map(([x, y, kind, amount], id) => new Pickup(x, y, kind, amount ?? 0, id))
+            .map(([x, y, kind, amount], id) => new Pickup(x, y, kind, amount ?? 0, id).addTag('gear'))
             .filter(item => !this.collectedGear.has(item.id));
         this.guard = this.checkpoint.guard;
         this.guardTime = 0;
@@ -10256,10 +10811,14 @@ class Game {
     /** Drop a supply or gear chip at runtime. */
     spawnPickup(kind, x, y, amount = 0) {
         const pickup = new Pickup(x, y, kind, amount, this.modPickupId++);
-        if (kind === 'weapon' || kind === 'guard' || kind === 'slow')
+        if (kind === 'weapon' || kind === 'guard' || kind === 'slow') {
+            pickup.addTag('gear');
             this.gearPickups.push(pickup);
-        else
+        }
+        else {
+            pickup.addTag('supply');
             this.supplies.push(pickup);
+        }
         return pickup;
     }
     // Client side: adopt the host's world
@@ -10445,33 +11004,12 @@ class Game {
     detonate(x, y) {
         if (this.mirroring)
             return;
-        const radius = ROCKET_RADIUS;
-        this.blasts.push(new Blast(x, y, radius, ROCKET_BLAST_LIFE));
+        const blast = new Blast(x, y, ROCKET_RADIUS, ROCKET_BLAST_LIFE);
+        this.blasts.push(blast);
         this.spawnBurst(x, y, '#ffc173', 32);
         this.audio.tone(27, .37, .15, 'triangle');
         this.events.emit('combat:blast', x, y);
-        for (const enemy of this.enemies) {
-            if (enemy.destroyed)
-                continue;
-            if (enemy.distanceToPoint(x, y) > radius)
-                continue;
-            const points = !enemy.armored ? 8 : enemy.phase === 'exposed' ? 10 : 2;
-            this.damageEnemy(enemy, enemy.x, enemy.y, points);
-        }
-        // Every standing player inside the radius loses a shield segment.
-        for (const combatant of this.combatants()) {
-            if (combatant.dead)
-                continue;
-            if (Math.hypot(combatant.x - x, combatant.y - 23 - y) > radius)
-                continue;
-            if (combatant.id === this.net.id) {
-                this.director.notice('被自己的爆炸波及 · 护盾 −1', 2.5);
-                this.player.damage('被自己的火箭爆炸波及，护盾耗尽。', '火箭爆炸');
-            }
-            else {
-                this.net.sendDamage(combatant.id, '火箭爆炸');
-            }
-        }
+        this.collisions.resolveBlast(blast);
     }
     // Energy orbs
     /** Drop the warden's three orbs in front of the player. */
@@ -10505,9 +11043,6 @@ class Game {
     /** Charge, lock and dash the orbs; contact costs a shield segment. */
     updateEnergyOrbs(delta) {
         const step = this.slowTime > 0 ? delta * .6 : delta;
-        const player = this.player;
-        const top = player.y - (player.prone ? 15 : 43);
-        const halfWidth = player.prone ? 22 : 15;
         for (const orb of this.energyOrbs) {
             if (orb.life <= 0)
                 continue;
@@ -10532,162 +11067,23 @@ class Game {
                 orb.life = 0;
                 continue;
             }
-            if (player.dead)
-                continue;
-            const gapX = orb.x - bound(orb.x, player.x - halfWidth, player.x + halfWidth);
-            const gapY = orb.y - bound(orb.y, top, player.y);
-            if (gapX * gapX + gapY * gapY <= ORB_HIT_RADIUS * ORB_HIT_RADIUS) {
-                if (this.mirroring)
-                    orb.life = 0;
-                else
-                    this.breakEnergyOrb(orb);
-                this.spawnBurst(orb.x, orb.y, '#dbbaff', 10);
-                player.damage('', '能量球');
-                if (this.mode !== 'playing')
-                    break;
-            }
+            if (this.collisions.resolveOrbContact(orb) && this.mode !== 'playing')
+                break;
         }
         this.energyOrbs = this.energyOrbs.filter(orb => orb.life > 0);
     }
     /** Intercept orbs along the bullet's travel segment. */
     hitEnergyOrb(startX, startY, endX, endY) {
-        const dx = endX - startX;
-        const dy = endY - startY;
-        const travelSquared = dx * dx + dy * dy;
-        if (!travelSquared)
-            return false;
-        let target = null;
-        let closest = Infinity;
-        for (const orb of this.energyOrbs) {
-            if (orb.life <= 0)
-                continue;
-            const t = bound(((orb.x - startX) * dx + (orb.y - startY) * dy) / travelSquared, 0, 1);
-            const gapX = startX + t * dx - orb.x;
-            const gapY = startY + t * dy - orb.y;
-            if (gapX * gapX + gapY * gapY > ORB_SHOT_RADIUS * ORB_SHOT_RADIUS || t >= closest)
-                continue;
-            target = orb;
-            closest = t;
-        }
-        if (!target)
-            return false;
-        this.breakEnergyOrb(target);
-        return true;
+        return this.collisions.interceptOrb(startX, startY, endX, endY);
     }
     // Simulation
-    /**
-     * Client side: the host already resolved these shots, so only their motion
-     * and the damage they do to the local player are computed here.
-     */
-    updateMirroredShots(delta) {
-        const player = this.player;
-        for (const shot of this.shots) {
-            const step = shot.hostile && this.slowTime > 0 ? delta * .6 : delta;
-            shot.update(step);
-            if (!shot.hostile || player.dead)
-                continue;
-            const width = (player.prone ? 22 : 15) + (shot.wave ? 12 : 0);
-            const height = player.prone ? 15 : 43;
-            if (Math.abs(shot.x - player.x) < width && shot.y > player.y - height && shot.y < player.y) {
-                shot.life = 0;
-                if (this.guardTime > 0 && !shot.wave) {
-                    this.spawnBurst(shot.x, shot.y, '#9af5ed', 7);
-                    this.playCombatCue('shieldBlock');
-                }
-                else {
-                    const name = shot.wave ? '贴地波'
-                        : shot.towerLane === 'middle' ? '中位扫射'
-                            : shot.towerLane === 'upper' ? '上层扫射' : '敌弹';
-                    player.damage('', name);
-                }
-            }
-        }
-        this.shots = this.shots.filter(shot => shot.life > 0);
-    }
     /** Advance projectiles and resolve every collision they cause. */
     updateShots(delta) {
-        const player = this.player;
-        if (this.mirroring) {
-            this.updateMirroredShots(delta);
-            return;
-        }
-        for (const shot of this.shots) {
-            const startX = shot.x;
-            const startY = shot.y;
-            const step = shot.hostile && this.slowTime > 0 ? delta * .6 : delta;
-            shot.update(step);
-            const hitsFloor = shot.y > GROUND && this.isFloor(shot.x);
-            if (shot.rocket) {
-                const hitsPlatform = shot.velocity.y > 0 && this.platforms.some(platform => startY <= platform.y && shot.y >= platform.y
-                    && shot.x >= platform.x && shot.x <= platform.x + platform.w);
-                const hitsRobot = this.enemies.some(enemy => enemy.touches(shot, true));
-                const escaped = shot.life <= 0 || shot.y < -20 || shot.y > H + 20
-                    || shot.x < 0 || shot.x > this.level.end;
-                if (hitsFloor || hitsPlatform || hitsRobot || escaped) {
-                    shot.life = 0;
-                    this.detonate(shot.x, shot.y);
-                    if (this.mode !== 'playing')
-                        break;
-                }
-                continue;
-            }
-            if (!shot.hostile && this.energyOrbs.length && !shot.contacts
-                && this.hitEnergyOrb(startX, startY, shot.x, shot.y)) {
-                shot.life = 0;
-                continue;
-            }
-            if (hitsFloor || shot.y < -20 || shot.life <= 0) {
-                shot.life = 0;
-                continue;
-            }
-            if (shot.hostile) {
-                const width = (player.prone ? 22 : 15) + (shot.wave ? 12 : 0);
-                const height = player.prone ? 15 : 43;
-                if (Math.abs(shot.x - player.x) < width && shot.y > player.y - height && shot.y < player.y) {
-                    shot.life = 0;
-                    if (this.guardTime > 0 && !shot.wave) {
-                        this.spawnBurst(shot.x, shot.y, '#9af5ed', 7);
-                        this.playCombatCue('shieldBlock');
-                    }
-                    else {
-                        const name = shot.wave ? '贴地波'
-                            : shot.towerLane === 'middle' ? '中位扫射'
-                                : shot.towerLane === 'upper' ? '上层扫射' : '敌弹';
-                        player.damage('', name);
-                    }
-                    if (this.mode !== 'playing')
-                        break;
-                }
-                continue;
-            }
-            if (shot.contacts) {
-                for (const enemy of this.enemies) {
-                    this.hitEnemy(shot, enemy);
-                    if (shot.life <= 0)
-                        break;
-                }
-            }
-            else if (this.enemies.some(enemy => this.hitEnemy(shot, enemy))) {
-                shot.life = 0;
-            }
-        }
-        this.shots = this.shots.filter(shot => shot.life > 0);
+        this.collisions.updateShots(delta);
     }
-    /** Resolve one bullet against one robot; host only. */
+    /** Resolve one bullet against one robot; host only. Mods wrap this seam. */
     hitEnemy(shot, enemy) {
-        if (shot.mirror || this.mirroring)
-            return false;
-        if (shot.contacts?.has(enemy.id) || !enemy.touches(shot))
-            return false;
-        const armored = enemy.armored && enemy.phase !== 'exposed';
-        if (armored) {
-            this.combatImpact('armor', shot.x, shot.y);
-            shot.life = 0;
-            return true;
-        }
-        shot.contacts?.add(enemy.id);
-        this.damageEnemy(enemy, shot.x, shot.y, shot.power);
-        return true;
+        return this.collisions.hitEnemy(shot, enemy);
     }
     /** Tick every robot and apply contact damage. */
     updateEnemies(delta) {
@@ -10697,81 +11093,14 @@ class Game {
             if (enemy.destroyed)
                 continue;
             enemy.update(step);
-            const width = enemy.armored ? ARMOR_CONTACT_WIDTH : ENEMY_CONTACT_WIDTH;
-            const height = enemy.armored ? ARMOR_CONTACT_HEIGHT : ENEMY_CONTACT_HEIGHT;
-            if (Math.abs(enemy.x - this.player.x) < width
-                && Math.abs(enemy.y - (this.player.y - 23)) < height) {
-                this.player.damage('', enemy.armored ? '首领碰撞' : '训练机碰撞');
-            }
+            this.collisions.resolveEnemyContact(enemy);
             if (this.mode !== 'playing')
                 return;
         }
     }
     /** Collect supplies, gear and the rocket launcher. */
     collectPickups() {
-        const player = this.player;
-        this.supplies = this.supplies.filter(item => {
-            if (Math.abs(player.x - item.x) > 23 || Math.abs(player.y - 22 - item.y) > 30)
-                return true;
-            if (item.kind === 'shield' && player.hp >= MAX_SHIELD)
-                return true;
-            if (item.kind === 'ammo') {
-                player.ammo += item.amount;
-                this.director.notice(`弹药 +${item.amount}`, 1.2);
-            }
-            else {
-                player.hp++;
-            }
-            this.events.emit('pickup:collect', item.kind, item.amount);
-            this.events.emit('pickup:taken', 'supply', item.id);
-            if (item.kind === 'shield')
-                this.events.emit('player:heal', player.hp);
-            this.spawnBurst(item.x, item.y, item.kind === 'ammo' ? '#ffcf80' : '#9df3dd');
-            this.audio.tone(81, .22, .055, 'triangle');
-            return false;
-        });
-        this.gearPickups = this.gearPickups.filter(item => {
-            if (Math.abs(player.x - item.x) > 25 || Math.abs(player.y - 23 - item.y) > 29)
-                return true;
-            if (item.kind === 'guard' && this.guard)
-                return true;
-            this.collectedGear.add(item.id);
-            this.events.emit('pickup:taken', 'gear', item.id);
-            if (item.kind === 'weapon') {
-                this.specialAmmo += item.amount;
-                const control = this.input.touchControlsVisible
-                    ? '点切换武器'
-                    : `按 ${keyLabel(this.input.keyFor('special'))} 切换`;
-                this.director.notice(`拾取${this.level.special?.label ?? '特殊武器'} · ${item.amount} 发 · ${control}`, 3.6);
-            }
-            else if (item.kind === 'guard') {
-                this.guard = true;
-                const control = this.input.touchControlsVisible
-                    ? '点举盾'
-                    : `按 ${keyLabel(this.input.keyFor('guard'))} 举盾`;
-                this.director.notice(`中南校徽盾牌 · ${control} · 抵挡敌弹 1 秒`, 3.6);
-            }
-            else {
-                this.slowTime = item.amount;
-                this.director.notice(`缓速模块 · 机器人和敌弹减速 ${item.amount} 秒`, 3.2);
-            }
-            this.events.emit('pickup:collect', item.kind, item.amount);
-            this.spawnBurst(item.x, item.y, item.kind === 'weapon' ? this.level.special?.color ?? '#b5eaf6' : '#b5eaf6', 18);
-            this.audio.tone(85, .24, .07, 'triangle');
-            return false;
-        });
-        const rocket = this.rocketPickup;
-        if (rocket && Math.abs(player.x - rocket.x) <= 24 && Math.abs(player.y - 23 - rocket.y) <= 32) {
-            this.events.emit('pickup:collect', 'weapon', 1);
-            this.events.emit('pickup:taken', 'rocket', 0);
-            this.spawnBurst(rocket.x, rocket.y, '#ffcb76', 16);
-            this.rocketPickup = null;
-            this.rocketState = 'held';
-            this.director.notice(this.input.touchControlsVisible
-                ? '拾取火箭筒 · 仅 1 发 · 点切换武器'
-                : `拾取火箭筒 · 仅 1 发 · 按 ${keyLabel(this.input.keyFor('rocket'))} 切换`, 4);
-            this.audio.tone(82, .26, .08, 'triangle');
-        }
+        this.collisions.collectPickups();
     }
     /** Save the checkpoint when the player reaches the next section. */
     saveCheckpoint() {

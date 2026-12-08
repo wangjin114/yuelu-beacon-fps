@@ -1,7 +1,9 @@
 import type {
-    BossCadence, BossPattern, EncounterSpec, EnemyKind, ExitEnding, GameMode, GearSpec, LevelData,
-    PickupKind, PlatformSpec, PlayerPose, SectionData, SpecialWeapon, SupplySpec, ThreatConfig
+    BossCadence, BossPattern, CollisionTag, EncounterSpec, EnemyKind, ExitEnding, GameMode,
+    GearSpec, LevelData, PickupKind, PlatformSpec, PlayerPose, SectionData, SpecialWeapon,
+    SupplySpec, ThreatConfig
 } from '../Types.js'
+import type { GameObject } from '../core/GameObject.js'
 
 /** One dependency declared by a mod entry. */
 export interface ModRequirement {
@@ -88,6 +90,7 @@ export interface ModEnemyView {
     readonly maxHp: number
     readonly phase: string
     readonly destroyed: boolean
+    readonly tags: readonly CollisionTag[]
 }
 
 /** Request object for runtime spawns, more readable than positional arguments. */
@@ -96,6 +99,35 @@ export interface ModSpawnSpec {
     readonly x: number
     readonly y: number
     readonly hp?: number
+    /** Extra collision tags attached to the spawned robot. */
+    readonly tags?: readonly CollisionTag[]
+}
+
+/**
+ * Tag based collision hooks exposed to mods.
+ *
+ * The manager seeds the shipped tag pairs when the game starts. These calls
+ * let a mod disable one pairing, restore it, or install a custom narrow phase
+ * and response for a pair of its own tags.
+ */
+export interface ModCollisionApi {
+    /** Enable a tag pair, falling back to box overlap and body contact. */
+    allow(first: CollisionTag, second: CollisionTag): void
+    /** Disable a tag pair without discarding its rule. */
+    block(first: CollisionTag, second: CollisionTag): void
+    /** True when the tag pair is currently resolved. */
+    allows(first: CollisionTag, second: CollisionTag): boolean
+    /** Replace the test and response of a tag pair, and enable it. */
+    define(
+        first: CollisionTag,
+        second: CollisionTag,
+        test: (first: GameObject, second: GameObject) => boolean,
+        resolve: (first: GameObject, second: GameObject) => void
+    ): void
+    /** Add or remove a tag on a robot by id. */
+    tagEnemy(id: number, tag: CollisionTag, active?: boolean): void
+    /** Add or remove a tag on the local player. */
+    tagPlayer(tag: CollisionTag, active?: boolean): void
 }
 
 /** Any event name published by the game bus. */
@@ -195,6 +227,8 @@ export interface ModContext {
     readonly game: ModGameView
     readonly net: ModNetApi
     readonly lib: ModLib
+    /** Tag pair rules for the shared collision manager. */
+    readonly collisions: ModCollisionApi
     /** Console wrapper so mod output is prefixed with its id. */
     log(message: string, ...rest: unknown[]): void
     /** Show the in-game banner. */
@@ -218,11 +252,11 @@ export interface ModContext {
     /** Teleport the player, clamped to the level bounds. */
     teleport(x: number, y: number): void
     /** Spawn a robot; returns nothing so mods cannot mutate it. */
-    spawnEnemy(kind: EnemyKind, x: number, y: number, hp: number): void
+    spawnEnemy(kind: EnemyKind, x: number, y: number, hp: number, tags?: readonly CollisionTag[]): void
     /** Spawn a batch of robots in one call. */
     spawnEnemies(specs: readonly ModSpawnSpec[]): void
-    /** Spawn a supply or gear chip. */
-    spawnPickup(kind: PickupKind, x: number, y: number, amount?: number): void
+    /** Spawn a supply or gear chip, optionally with extra collision tags. */
+    spawnPickup(kind: PickupKind, x: number, y: number, amount?: number, tags?: readonly CollisionTag[]): void
     /** Snapshot of the living robots. */
     enemies(): readonly ModEnemyView[]
     /** Replace the whole level pack; null restores the shipped campaign. */

@@ -45,6 +45,7 @@ export class Bullet extends Entity {
         this.velocity.set(velocity)
         this.life = life
         this.hostile = hostile
+        this.addTag(options.rocket ? 'rocket' : hostile ? 'enemy-shot' : 'player-shot')
         this.rocket = options.rocket ?? false
         this.wave = options.wave ?? false
         this.weapon = options.weapon ?? ''

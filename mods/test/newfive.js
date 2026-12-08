@@ -765,34 +765,34 @@
     // Drawing: nodes, bullet trails, weapon tags and HUD.
 
     function drawNodes(api) {
-            if (!nodes.length) return
-            const c = api.ctx
-            for (const node of nodes) {
-                const ready = node.ready <= 0
-                const weapon = WEAPONS[node.weapon]
-                c.save()
-                c.globalAlpha = ready ? 1 : .34
-                c.fillStyle = '#0d2028'
-                c.fillRect(node.x - 22, node.y - 9, 44, 14)
-                c.fillStyle = weapon.color
-                c.fillRect(node.x - 22, node.y - 11, 44, 3)
-                const wave = api.time * 2.2 + node.id
-                c.translate(node.x, node.y - 27 + Math.sin(wave) * 3)
-                c.rotate(wave * .55)
-                c.fillStyle = weapon.color
-                c.fillRect(-7, -7, 14, 14)
-                c.fillStyle = '#0b1a1f'
-                c.fillRect(-3, -3, 6, 6)
-                c.restore()
-                c.save()
-                c.globalAlpha = ready ? 1 : .5
-                c.fillStyle = weapon.color
-                c.font = 'bold 12px "Microsoft YaHei", sans-serif'
-                c.textAlign = 'center'
-                c.fillText(ready ? weapon.short : `${Math.ceil(node.ready)}s`, node.x, node.y - 51)
-                c.restore()
-            }
+        if (!nodes.length) return
+        const c = api.ctx
+        for (const node of nodes) {
+            const ready = node.ready <= 0
+            const weapon = WEAPONS[node.weapon]
+            c.save()
+            c.globalAlpha = ready ? 1 : .34
+            c.fillStyle = '#0d2028'
+            c.fillRect(node.x - 22, node.y - 9, 44, 14)
+            c.fillStyle = weapon.color
+            c.fillRect(node.x - 22, node.y - 11, 44, 3)
+            const wave = api.time * 2.2 + node.id
+            c.translate(node.x, node.y - 27 + Math.sin(wave) * 3)
+            c.rotate(wave * .55)
+            c.fillStyle = weapon.color
+            c.fillRect(-7, -7, 14, 14)
+            c.fillStyle = '#0b1a1f'
+            c.fillRect(-3, -3, 6, 6)
+            c.restore()
+            c.save()
+            c.globalAlpha = ready ? 1 : .5
+            c.fillStyle = weapon.color
+            c.font = 'bold 12px "Microsoft YaHei", sans-serif'
+            c.textAlign = 'center'
+            c.fillText(ready ? weapon.short : `${Math.ceil(node.ready)}s`, node.x, node.y - 51)
+            c.restore()
         }
+    }
 
     function drawShotFlair(api) {
         const c = api.ctx
@@ -940,14 +940,14 @@
 
     const mod = {
         id: ID,
-        name: '五关军械库 · 五关替换',
+        name: '新五关试炼',
         version: VERSION,
         hooks: {
-            levelStart(context, index) {
+            levelStart(_context, index) {
                 resetNodes(index)
                 syncButton()
             },
-            update(context, delta) {
+            update(_context, delta) {
                 if (!installed) return
                 updateNodes(delta)
             },
@@ -955,7 +955,7 @@
                 if (installed) syncButton()
             },
             events: {
-                'net:message'(context, channel, data) {
+                'net:message'(_context, channel, data) {
                     if (installed) onNetMessage(channel, data)
                 }
             }

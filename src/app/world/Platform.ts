@@ -12,6 +12,7 @@ export class Platform extends GameObject {
 
     public constructor(x: number, y: number, width: number, motion: MotionSpec | null = null) {
         super(x, y, width, 13)
+        this.addTag('platform')
         this.homeX = x
         this.homeY = y
         this.previousY = y

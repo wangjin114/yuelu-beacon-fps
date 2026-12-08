@@ -1,11 +1,9 @@
 import { CanvasView } from './CanvasView.js'
 import {
-    ARMOR_CONTACT_HEIGHT, ARMOR_CONTACT_WIDTH, CAMERA_LEAD, CLEAR_AWARD_RULES,
-    DEATH_RESPAWN_DELAY, ENEMY_CONTACT_HEIGHT, ENEMY_CONTACT_WIDTH, GROUND, H, MAX_REVIVES,
-    MAX_SHIELD, MELEE_DAMAGE, MISSION_RECEIPT_HOLD, ORB_DEPLOY_DELAY, ORB_DEPLOY_POINTS,
-    ORB_DEPLOY_STAGGER, RESPAWN_INVINCIBLE,
-    ORB_HIT_RADIUS, ORB_LIFE_TAIL, ORB_LOCK_DURATION, ORB_SHOT_RADIUS, ORB_SPEED,
-    ROCKET_BLAST_LIFE, ROCKET_RADIUS, SHIELD_DURATION
+    CAMERA_LEAD, CLEAR_AWARD_RULES, DEATH_RESPAWN_DELAY, GROUND, MAX_REVIVES, MAX_SHIELD,
+    MELEE_DAMAGE, MISSION_RECEIPT_HOLD, ORB_DEPLOY_DELAY, ORB_DEPLOY_POINTS,
+    ORB_DEPLOY_STAGGER, RESPAWN_INVINCIBLE, ORB_LOCK_DURATION, ORB_SPEED,
+    ROCKET_BLAST_LIFE, ROCKET_RADIUS
 } from './Constants.js'
 import { LEVELS, MISSION_RECEIPTS } from './Data.js'
 import { GameEvents } from './core/GameEvents.js'
@@ -13,10 +11,10 @@ import { ModHost } from './mods/ModHost.js'
 import { NetLink } from './net/NetLink.js'
 import { StageRenderer } from './render/StageRenderer.js'
 import { AudioManager } from './systems/AudioManager.js'
+import { CollisionManager } from './systems/CollisionManager.js'
 import { Director } from './systems/Director.js'
 import { Hud } from './systems/Hud.js'
 import { InputController } from './systems/InputController.js'
-import { keyLabel } from './systems/KeyBindings.js'
 import { Camera } from './world/Camera.js'
 import { Platform } from './world/Platform.js'
 import { Blast, Spark } from './entities/Effects.js'
@@ -90,6 +88,8 @@ export class Game {
     public readonly net: NetLink
     /** Typed event bus: every system and every mod listens here. */
     public readonly events: GameEvents
+    /** Central overlap detection and callback dispatch. */
+    public readonly collisions: CollisionManager
 
     public mode: GameMode
     public levelIndex: number
@@ -166,6 +166,7 @@ export class Game {
         this.camera = new Camera()
         this.renderer = new StageRenderer(this, this.view)
         this.events = new GameEvents()
+        this.collisions = new CollisionManager(this)
         this.net = new NetLink(this)
         this.mods = new ModHost(this, LEVELS)
 
@@ -364,7 +365,7 @@ export class Game {
         this.supplies = this.level.supplies
             .map(([x, y, kind, amount], id) => ({ x, y, kind, amount, id }))
             .filter(spec => spec.x >= start.x)
-            .map(spec => new Pickup(spec.x, spec.y, spec.kind, spec.amount ?? 0, spec.id))
+            .map(spec => new Pickup(spec.x, spec.y, spec.kind, spec.amount ?? 0, spec.id).addTag('supply'))
         this.platforms = this.level.platforms.map(([x, y, width, motion]) => new Platform(x, y, width, motion ?? null))
 
         this.levelTime = 0
@@ -372,14 +373,14 @@ export class Game {
 
         this.rocketState = this.checkpoint.rocket
         this.rocketPickup = this.rocketState === 'ready' && this.level.rocket
-            ? new Pickup(this.level.rocket.x, this.level.rocket.y, 'weapon')
+            ? new Pickup(this.level.rocket.x, this.level.rocket.y, 'weapon').addTag('launcher')
             : null
         this.rocketArmed = false
         this.specialArmed = false
         this.specialAmmo = this.checkpoint.specialAmmo
         this.collectedGear = new Set(this.checkpoint.collectedGear)
         this.gearPickups = (this.level.gear ?? [])
-            .map(([x, y, kind, amount], id) => new Pickup(x, y, kind, amount ?? 0, id))
+            .map(([x, y, kind, amount], id) => new Pickup(x, y, kind, amount ?? 0, id).addTag('gear'))
             .filter(item => !this.collectedGear.has(item.id))
 
         this.guard = this.checkpoint.guard
@@ -596,8 +597,13 @@ export class Game {
     /** Drop a supply or gear chip at runtime. */
     public spawnPickup(kind: PickupKind, x: number, y: number, amount: number = 0): Pickup {
         const pickup = new Pickup(x, y, kind, amount, this.modPickupId++)
-        if (kind === 'weapon' || kind === 'guard' || kind === 'slow') this.gearPickups.push(pickup)
-        else this.supplies.push(pickup)
+        if (kind === 'weapon' || kind === 'guard' || kind === 'slow') {
+            pickup.addTag('gear')
+            this.gearPickups.push(pickup)
+        } else {
+            pickup.addTag('supply')
+            this.supplies.push(pickup)
+        }
         return pickup
     }
 
@@ -801,28 +807,12 @@ export class Game {
     /** Rocket impact: area damage, particles and self damage. Host only. */
     public detonate(x: number, y: number): void {
         if (this.mirroring) return
-        const radius = ROCKET_RADIUS
-        this.blasts.push(new Blast(x, y, radius, ROCKET_BLAST_LIFE))
+        const blast = new Blast(x, y, ROCKET_RADIUS, ROCKET_BLAST_LIFE)
+        this.blasts.push(blast)
         this.spawnBurst(x, y, '#ffc173', 32)
         this.audio.tone(27, .37, .15, 'triangle')
         this.events.emit('combat:blast', x, y)
-        for (const enemy of this.enemies) {
-            if (enemy.destroyed) continue
-            if (enemy.distanceToPoint(x, y) > radius) continue
-            const points = !enemy.armored ? 8 : enemy.phase === 'exposed' ? 10 : 2
-            this.damageEnemy(enemy, enemy.x, enemy.y, points)
-        }
-        // Every standing player inside the radius loses a shield segment.
-        for (const combatant of this.combatants()) {
-            if (combatant.dead) continue
-            if (Math.hypot(combatant.x - x, combatant.y - 23 - y) > radius) continue
-            if (combatant.id === this.net.id) {
-                this.director.notice('被自己的爆炸波及 · 护盾 −1', 2.5)
-                this.player.damage('被自己的火箭爆炸波及，护盾耗尽。', '火箭爆炸')
-            } else {
-                this.net.sendDamage(combatant.id, '火箭爆炸')
-            }
-        }
+        this.collisions.resolveBlast(blast)
     }
 
     // Energy orbs
@@ -859,9 +849,6 @@ export class Game {
     /** Charge, lock and dash the orbs; contact costs a shield segment. */
     public updateEnergyOrbs(delta: number): void {
         const step = this.slowTime > 0 ? delta * .6 : delta
-        const player = this.player
-        const top = player.y - (player.prone ? 15 : 43)
-        const halfWidth = player.prone ? 22 : 15
 
         for (const orb of this.energyOrbs) {
             if (orb.life <= 0) continue
@@ -888,158 +875,26 @@ export class Game {
                 orb.life = 0
                 continue
             }
-            if (player.dead) continue
-
-            const gapX = orb.x - bound(orb.x, player.x - halfWidth, player.x + halfWidth)
-            const gapY = orb.y - bound(orb.y, top, player.y)
-            if (gapX * gapX + gapY * gapY <= ORB_HIT_RADIUS * ORB_HIT_RADIUS) {
-                if (this.mirroring) orb.life = 0
-                else this.breakEnergyOrb(orb)
-                this.spawnBurst(orb.x, orb.y, '#dbbaff', 10)
-                player.damage('', '能量球')
-                if (this.mode !== 'playing') break
-            }
+            if (this.collisions.resolveOrbContact(orb) && this.mode !== 'playing') break
         }
         this.energyOrbs = this.energyOrbs.filter(orb => orb.life > 0)
     }
 
     /** Intercept orbs along the bullet's travel segment. */
     public hitEnergyOrb(startX: number, startY: number, endX: number, endY: number): boolean {
-        const dx = endX - startX
-        const dy = endY - startY
-        const travelSquared = dx * dx + dy * dy
-        if (!travelSquared) return false
-
-        let target: EnergyOrb | null = null
-        let closest = Infinity
-        for (const orb of this.energyOrbs) {
-            if (orb.life <= 0) continue
-            const t = bound(((orb.x - startX) * dx + (orb.y - startY) * dy) / travelSquared, 0, 1)
-            const gapX = startX + t * dx - orb.x
-            const gapY = startY + t * dy - orb.y
-            if (gapX * gapX + gapY * gapY > ORB_SHOT_RADIUS * ORB_SHOT_RADIUS || t >= closest) continue
-            target = orb
-            closest = t
-        }
-        if (!target) return false
-        this.breakEnergyOrb(target)
-        return true
+        return this.collisions.interceptOrb(startX, startY, endX, endY)
     }
 
     // Simulation
 
-    /**
-     * Client side: the host already resolved these shots, so only their motion
-     * and the damage they do to the local player are computed here.
-     */
-    private updateMirroredShots(delta: number): void {
-        const player = this.player
-        for (const shot of this.shots) {
-            const step = shot.hostile && this.slowTime > 0 ? delta * .6 : delta
-            shot.update(step)
-            if (!shot.hostile || player.dead) continue
-            const width = (player.prone ? 22 : 15) + (shot.wave ? 12 : 0)
-            const height = player.prone ? 15 : 43
-            if (Math.abs(shot.x - player.x) < width && shot.y > player.y - height && shot.y < player.y) {
-                shot.life = 0
-                if (this.guardTime > 0 && !shot.wave) {
-                    this.spawnBurst(shot.x, shot.y, '#9af5ed', 7)
-                    this.playCombatCue('shieldBlock')
-                } else {
-                    const name = shot.wave ? '贴地波'
-                        : shot.towerLane === 'middle' ? '中位扫射'
-                            : shot.towerLane === 'upper' ? '上层扫射' : '敌弹'
-                    player.damage('', name)
-                }
-            }
-        }
-        this.shots = this.shots.filter(shot => shot.life > 0)
-    }
-
     /** Advance projectiles and resolve every collision they cause. */
     public updateShots(delta: number): void {
-        const player = this.player
-        if (this.mirroring) {
-            this.updateMirroredShots(delta)
-            return
-        }
-        for (const shot of this.shots) {
-            const startX = shot.x
-            const startY = shot.y
-            const step = shot.hostile && this.slowTime > 0 ? delta * .6 : delta
-            shot.update(step)
-
-            const hitsFloor = shot.y > GROUND && this.isFloor(shot.x)
-            if (shot.rocket) {
-                const hitsPlatform = shot.velocity.y > 0 && this.platforms.some(platform =>
-                    startY <= platform.y && shot.y >= platform.y
-                    && shot.x >= platform.x && shot.x <= platform.x + platform.w)
-                const hitsRobot = this.enemies.some(enemy => enemy.touches(shot, true))
-                const escaped = shot.life <= 0 || shot.y < -20 || shot.y > H + 20
-                    || shot.x < 0 || shot.x > this.level.end
-                if (hitsFloor || hitsPlatform || hitsRobot || escaped) {
-                    shot.life = 0
-                    this.detonate(shot.x, shot.y)
-                    if (this.mode !== 'playing') break
-                }
-                continue
-            }
-
-            if (!shot.hostile && this.energyOrbs.length && !shot.contacts
-                && this.hitEnergyOrb(startX, startY, shot.x, shot.y)) {
-                shot.life = 0
-                continue
-            }
-
-            if (hitsFloor || shot.y < -20 || shot.life <= 0) {
-                shot.life = 0
-                continue
-            }
-
-            if (shot.hostile) {
-                const width = (player.prone ? 22 : 15) + (shot.wave ? 12 : 0)
-                const height = player.prone ? 15 : 43
-                if (Math.abs(shot.x - player.x) < width && shot.y > player.y - height && shot.y < player.y) {
-                    shot.life = 0
-                    if (this.guardTime > 0 && !shot.wave) {
-                        this.spawnBurst(shot.x, shot.y, '#9af5ed', 7)
-                        this.playCombatCue('shieldBlock')
-                    } else {
-                        const name = shot.wave ? '贴地波'
-                            : shot.towerLane === 'middle' ? '中位扫射'
-                                : shot.towerLane === 'upper' ? '上层扫射' : '敌弹'
-                        player.damage('', name)
-                    }
-                    if (this.mode !== 'playing') break
-                }
-                continue
-            }
-
-            if (shot.contacts) {
-                for (const enemy of this.enemies) {
-                    this.hitEnemy(shot, enemy)
-                    if (shot.life <= 0) break
-                }
-            } else if (this.enemies.some(enemy => this.hitEnemy(shot, enemy))) {
-                shot.life = 0
-            }
-        }
-        this.shots = this.shots.filter(shot => shot.life > 0)
+        this.collisions.updateShots(delta)
     }
 
-    /** Resolve one bullet against one robot; host only. */
-    private hitEnemy(shot: Bullet, enemy: Enemy): boolean {
-        if (shot.mirror || this.mirroring) return false
-        if (shot.contacts?.has(enemy.id) || !enemy.touches(shot)) return false
-        const armored = enemy.armored && enemy.phase !== 'exposed'
-        if (armored) {
-            this.combatImpact('armor', shot.x, shot.y)
-            shot.life = 0
-            return true
-        }
-        shot.contacts?.add(enemy.id)
-        this.damageEnemy(enemy, shot.x, shot.y, shot.power)
-        return true
+    /** Resolve one bullet against one robot; host only. Mods wrap this seam. */
+    public hitEnemy(shot: Bullet, enemy: Enemy): boolean {
+        return this.collisions.hitEnemy(shot, enemy)
     }
 
     /** Tick every robot and apply contact damage. */
@@ -1049,75 +904,14 @@ export class Game {
         for (const enemy of this.enemies) {
             if (enemy.destroyed) continue
             enemy.update(step)
-            const width = enemy.armored ? ARMOR_CONTACT_WIDTH : ENEMY_CONTACT_WIDTH
-            const height = enemy.armored ? ARMOR_CONTACT_HEIGHT : ENEMY_CONTACT_HEIGHT
-            if (Math.abs(enemy.x - this.player.x) < width
-                && Math.abs(enemy.y - (this.player.y - 23)) < height) {
-                this.player.damage('', enemy.armored ? '首领碰撞' : '训练机碰撞')
-            }
+            this.collisions.resolveEnemyContact(enemy)
             if (this.mode !== 'playing') return
         }
     }
 
     /** Collect supplies, gear and the rocket launcher. */
     private collectPickups(): void {
-        const player = this.player
-        this.supplies = this.supplies.filter(item => {
-            if (Math.abs(player.x - item.x) > 23 || Math.abs(player.y - 22 - item.y) > 30) return true
-            if (item.kind === 'shield' && player.hp >= MAX_SHIELD) return true
-            if (item.kind === 'ammo') {
-                player.ammo += item.amount
-                this.director.notice(`弹药 +${item.amount}`, 1.2)
-            } else {
-                player.hp++
-            }
-            this.events.emit('pickup:collect', item.kind, item.amount)
-            this.events.emit('pickup:taken', 'supply', item.id)
-            if (item.kind === 'shield') this.events.emit('player:heal', player.hp)
-            this.spawnBurst(item.x, item.y, item.kind === 'ammo' ? '#ffcf80' : '#9df3dd')
-            this.audio.tone(81, .22, .055, 'triangle')
-            return false
-        })
-
-        this.gearPickups = this.gearPickups.filter(item => {
-            if (Math.abs(player.x - item.x) > 25 || Math.abs(player.y - 23 - item.y) > 29) return true
-            if (item.kind === 'guard' && this.guard) return true
-            this.collectedGear.add(item.id)
-            this.events.emit('pickup:taken', 'gear', item.id)
-            if (item.kind === 'weapon') {
-                this.specialAmmo += item.amount
-                const control = this.input.touchControlsVisible
-                    ? '点切换武器'
-                    : `按 ${keyLabel(this.input.keyFor('special'))} 切换`
-                this.director.notice(`拾取${this.level.special?.label ?? '特殊武器'} · ${item.amount} 发 · ${control}`, 3.6)
-            } else if (item.kind === 'guard') {
-                this.guard = true
-                const control = this.input.touchControlsVisible
-                    ? '点举盾'
-                    : `按 ${keyLabel(this.input.keyFor('guard'))} 举盾`
-                this.director.notice(`中南校徽盾牌 · ${control} · 抵挡敌弹 1 秒`, 3.6)
-            } else {
-                this.slowTime = item.amount
-                this.director.notice(`缓速模块 · 机器人和敌弹减速 ${item.amount} 秒`, 3.2)
-            }
-            this.events.emit('pickup:collect', item.kind, item.amount)
-            this.spawnBurst(item.x, item.y, item.kind === 'weapon' ? this.level.special?.color ?? '#b5eaf6' : '#b5eaf6', 18)
-            this.audio.tone(85, .24, .07, 'triangle')
-            return false
-        })
-
-        const rocket = this.rocketPickup
-        if (rocket && Math.abs(player.x - rocket.x) <= 24 && Math.abs(player.y - 23 - rocket.y) <= 32) {
-            this.events.emit('pickup:collect', 'weapon', 1)
-            this.events.emit('pickup:taken', 'rocket', 0)
-            this.spawnBurst(rocket.x, rocket.y, '#ffcb76', 16)
-            this.rocketPickup = null
-            this.rocketState = 'held'
-            this.director.notice(this.input.touchControlsVisible
-                ? '拾取火箭筒 · 仅 1 发 · 点切换武器'
-                : `拾取火箭筒 · 仅 1 发 · 按 ${keyLabel(this.input.keyFor('rocket'))} 切换`, 4)
-            this.audio.tone(82, .26, .08, 'triangle')
-        }
+        this.collisions.collectPickups()
     }
 
     /** Save the checkpoint when the player reaches the next section. */

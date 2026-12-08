@@ -5,10 +5,13 @@ import {
     GRAVITY, GROUND, H, JUMP_SPEED, MAX_SHIELD, RESPAWN_INVINCIBLE, WALK_SPEED
 } from '../Constants.js'
 import { Bullet } from './Bullet.js'
-import type { Enemy } from './Enemy.js'
+import { Enemy } from './Enemy.js'
+import { EnergyOrb } from './EnergyOrb.js'
+import { keyLabel } from '../systems/KeyBindings.js'
 import type { Platform } from '../world/Platform.js'
-import type { EnergyOrb } from './EnergyOrb.js'
-import type { OrbView, PlayerPose } from '../Types.js'
+import type { Pickup } from './Pickup.js'
+import type { GameObject } from '../core/GameObject.js'
+import type { OrbView, PickupSlot, PlayerPose } from '../Types.js'
 import type { Game } from '../Game.js'
 
 /**
@@ -54,6 +57,7 @@ export class Player extends Entity {
     public constructor(game: Game, x: number, y: number, ammo: number) {
         super(x, y, 26, 43, MAX_SHIELD)
         this.game = game
+        this.addTag('player')
         this.facing = 1
         this.angle = 0
         this.fireAngle = 0
@@ -243,6 +247,109 @@ export class Player extends Entity {
         this.game.events.emit('player:damaged', source, this.hp)
         if (this.hp) return
         this.die(cause || source, source, impactX)
+    }
+
+    // Collision callbacks: `CollisionManager` detected the overlap
+
+    /** Hostile fire reached the body. */
+    public onShotHit(shot: Bullet): boolean {
+        if (this.game.guardTime > 0 && !shot.wave) {
+            this.game.spawnBurst(shot.x, shot.y, '#9af5ed', 7)
+            this.game.playCombatCue('shieldBlock')
+            return true
+        }
+        const name = shot.wave ? '贴地波'
+            : shot.towerLane === 'middle' ? '中位扫射'
+                : shot.towerLane === 'upper' ? '上层扫射' : '敌弹'
+        this.damage('', name)
+        return true
+    }
+
+    /** A robot body or an energy orb touched the player. */
+    public onBodyContact(other: GameObject): void {
+        if (other instanceof Enemy) {
+            this.damage('', other.armored ? '首领碰撞' : '训练机碰撞')
+            return
+        }
+        if (!(other instanceof EnergyOrb)) return
+        if (this.game.mirroring) other.life = 0
+        else this.game.breakEnergyOrb(other)
+        this.game.spawnBurst(other.x, other.y, '#dbbaff', 10)
+        this.damage('', '能量球')
+    }
+
+    /** A rocket blast caught the body. */
+    public onBlast(_x: number, _y: number, _radius: number): void {
+        this.game.director.notice('被自己的爆炸波及 · 护盾 −1', 2.5)
+        this.damage('被自己的火箭爆炸波及，护盾耗尽。', '火箭爆炸')
+    }
+
+    /** The body overlaps a floating pickup. */
+    public onCollect(pickup: Pickup, slot: PickupSlot): boolean {
+        if (slot === 'supply') return this.collectSupply(pickup)
+        if (slot === 'gear') return this.collectGear(pickup)
+        return this.collectRocket(pickup)
+    }
+
+    /** Ammo and shield packs. */
+    private collectSupply(item: Pickup): boolean {
+        const game = this.game
+        if (item.kind === 'shield' && this.hp >= MAX_SHIELD) return false
+        if (item.kind === 'ammo') {
+            this.ammo += item.amount
+            game.director.notice(`弹药 +${item.amount}`, 1.2)
+        } else {
+            this.hp++
+        }
+        game.events.emit('pickup:collect', item.kind, item.amount)
+        game.events.emit('pickup:taken', 'supply', item.id)
+        if (item.kind === 'shield') game.events.emit('player:heal', this.hp)
+        game.spawnBurst(item.x, item.y, item.kind === 'ammo' ? '#ffcf80' : '#9df3dd')
+        game.audio.tone(81, .22, .055, 'triangle')
+        return true
+    }
+
+    /** Rare gear chips: special ammo, the crest shield and the slow module. */
+    private collectGear(item: Pickup): boolean {
+        const game = this.game
+        if (item.kind === 'guard' && game.guard) return false
+        game.collectedGear.add(item.id)
+        game.events.emit('pickup:taken', 'gear', item.id)
+        if (item.kind === 'weapon') {
+            game.specialAmmo += item.amount
+            const control = game.input.touchControlsVisible
+                ? '点切换武器'
+                : `按 ${keyLabel(game.input.keyFor('special'))} 切换`
+            game.director.notice(`拾取${game.level.special?.label ?? '特殊武器'} · ${item.amount} 发 · ${control}`, 3.6)
+        } else if (item.kind === 'guard') {
+            game.guard = true
+            const control = game.input.touchControlsVisible
+                ? '点举盾'
+                : `按 ${keyLabel(game.input.keyFor('guard'))} 举盾`
+            game.director.notice(`中南校徽盾牌 · ${control} · 抵挡敌弹 1 秒`, 3.6)
+        } else {
+            game.slowTime = item.amount
+            game.director.notice(`缓速模块 · 机器人和敌弹减速 ${item.amount} 秒`, 3.2)
+        }
+        game.events.emit('pickup:collect', item.kind, item.amount)
+        game.spawnBurst(item.x, item.y,
+            item.kind === 'weapon' ? game.level.special?.color ?? '#b5eaf6' : '#b5eaf6', 18)
+        game.audio.tone(85, .24, .07, 'triangle')
+        return true
+    }
+
+    /** The single rocket launcher drop. */
+    private collectRocket(item: Pickup): boolean {
+        const game = this.game
+        game.events.emit('pickup:collect', 'weapon', 1)
+        game.events.emit('pickup:taken', 'rocket', 0)
+        game.spawnBurst(item.x, item.y, '#ffcb76', 16)
+        game.rocketState = 'held'
+        game.director.notice(game.input.touchControlsVisible
+            ? '拾取火箭筒 · 仅 1 发 · 点切换武器'
+            : `拾取火箭筒 · 仅 1 发 · 按 ${keyLabel(game.input.keyFor('rocket'))} 切换`, 4)
+        game.audio.tone(82, .26, .08, 'triangle')
+        return true
     }
 
     /** Kill the body: it leaves the world and the director shows the prompt. */

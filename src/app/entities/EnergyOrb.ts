@@ -20,6 +20,7 @@ export class EnergyOrb extends GameObject implements OrbView {
 
     public constructor(x: number, y: number, delay: number) {
         super(x, y, 11, 11)
+        this.addTag('orb')
         this.id = 0
         this.age = 0
         this.delay = delay

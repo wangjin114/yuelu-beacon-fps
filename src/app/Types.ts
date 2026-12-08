@@ -16,6 +16,30 @@ export type EnemyKind = 'target' | 'walker' | 'drone' | 'boss' | 'warden'
 /** What a floating pickup restores. */
 export type PickupKind = 'ammo' | 'shield' | 'weapon' | 'guard' | 'slow'
 
+/** Which world list a collected pickup lives in. */
+export type PickupSlot = 'supply' | 'gear' | 'rocket'
+
+/**
+ * Tags classify objects for the pair based collision manager.
+ *
+ * `terrain` is a pseudo tag: it is never attached to an object, but rules
+ * using it control whether the level floor stops a projectile.
+ */
+export type CollisionTag =
+    | 'player'
+    | 'enemy'
+    | 'player-shot'
+    | 'enemy-shot'
+    | 'rocket'
+    | 'orb'
+    | 'pickup'
+    | 'supply'
+    | 'gear'
+    | 'launcher'
+    | 'platform'
+    | 'blast'
+    | 'terrain'
+
 /** Secondary weapon families. */
 export type WeaponKind = 'scatter' | 'pulse'
 
