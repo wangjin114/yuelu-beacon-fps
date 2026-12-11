@@ -9,6 +9,7 @@ import type {
   SupplySpawn,
   Vec3
 } from "../types.ts";
+import { HIP_FOV } from "./weapon-motion.ts";
 import type { MaterialLibrary } from "./materials.ts";
 import { buildStageLandmarks, type StageLandmarkHandles } from "./landmarks.ts";
 import {
@@ -127,7 +128,7 @@ export class TacticalSceneManager {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.08, 420);
+    this.camera = new THREE.PerspectiveCamera(HIP_FOV, 16 / 9, 0.08, 420);
 
     this.hemiLight = new THREE.HemisphereLight(0xbfd8ef, 0x2a2421, 0.72);
     this.scene.add(this.hemiLight);

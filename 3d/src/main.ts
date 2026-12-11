@@ -60,6 +60,7 @@ import {
 } from "./combat/enemies.ts";
 import { createMaterialLibrary } from "./render/materials.ts";
 import { TacticalSceneManager } from "./render/scene-manager.ts";
+import { advanceRecoil, HIP_FOV, lookScaleForFov } from "./render/weapon-motion.ts";
 import { ViewmodelController } from "./render/viewmodel.ts";
 import { TacticalSoundEngine } from "./audio/sound-engine.ts";
 import { HudController } from "./ui/hud.ts";
@@ -146,12 +147,8 @@ class YueluBeaconGame {
 
   // How to Fish Spring Camera Shake, Walk Tilt, Hitstop & Dagger Lunge
   private readonly projScratch = new THREE.Vector3();
-  private shakePitch = 0;
-  private shakePitchVel = 0;
-  private shakeYaw = 0;
-  private shakeYawVel = 0;
-  private shakeRoll = 0;
-  private shakeRollVel = 0;
+  private readonly shake = new THREE.Vector3();
+  private readonly shakeVelocity = new THREE.Vector3();
   private walkRoll = 0;
   private hitstopTimer = 0;
   private daggerLungeTimer = 0;
@@ -349,7 +346,7 @@ class YueluBeaconGame {
       if (document.pointerLockElement !== this.canvas && (e.buttons & 1) === 0) return;
 
       // Smooth FOV-scaled sensitivity + subtle ADS target-tracking assist (PlayerCamera + PlayerAimAssist)
-      const adsScale = 1 - this.viewmodel.adsBlend * 0.38;
+      const adsScale = lookScaleForFov(this.sceneManager.camera.fov);
       let friction = 1.0;
       let assistYaw = 0;
       let assistPitch = 0;
@@ -686,12 +683,8 @@ class YueluBeaconGame {
     this.crouchToggled = false;
     this.yaw = 0;
     this.pitch = 0;
-    this.shakePitch = 0;
-    this.shakePitchVel = 0;
-    this.shakeYaw = 0;
-    this.shakeYawVel = 0;
-    this.shakeRoll = 0;
-    this.shakeRollVel = 0;
+    this.shake.set(0, 0, 0);
+    this.shakeVelocity.set(0, 0, 0);
     this.walkRoll = 0;
     this.hitstopTimer = 0;
     this.daggerLungeTimer = 0;
@@ -742,8 +735,8 @@ class YueluBeaconGame {
   }
 
   private getLookDirection(includeShake = false): Vec3 {
-    const p = clamp(this.pitch + (includeShake ? this.shakePitch : 0), -1.42, 1.42);
-    const y = this.yaw + (includeShake ? this.shakeYaw : 0);
+    const p = clamp(this.pitch + (includeShake ? this.shake.x : 0), -1.42, 1.42);
+    const y = this.yaw + (includeShake ? this.shake.y : 0);
     const cosP = Math.cos(p);
     return {
       x: cosP * Math.cos(y),
@@ -753,9 +746,9 @@ class YueluBeaconGame {
   }
 
   private addCameraShake(pitchImpulse: number, yawImpulse: number, rollImpulse: number): void {
-    this.shakePitchVel += pitchImpulse;
-    this.shakeYawVel += yawImpulse;
-    this.shakeRollVel += rollImpulse;
+    this.shakeVelocity.x += pitchImpulse;
+    this.shakeVelocity.y += yawImpulse;
+    this.shakeVelocity.z += rollImpulse;
   }
 
   private buildCurrentCollisionWorld(): CollisionWorld {
@@ -1199,15 +1192,7 @@ class YueluBeaconGame {
     this.daggerLungeTimer = Math.max(0, this.daggerLungeTimer - rawDt);
 
     // Solve 2nd-order camera screen shake & strafe tilt (How to Fish PlayerScreenShake + _walkTiltAmount)
-    const shakeDt = Math.min(rawDt, 0.033);
-    const sk = 235;
-    const sd = 22;
-    this.shakePitchVel += (-sk * this.shakePitch - sd * this.shakePitchVel) * shakeDt;
-    this.shakePitch += this.shakePitchVel * shakeDt;
-    this.shakeYawVel += (-sk * this.shakeYaw - sd * this.shakeYawVel) * shakeDt;
-    this.shakeYaw += this.shakeYawVel * shakeDt;
-    this.shakeRollVel += (-sk * this.shakeRoll - sd * this.shakeRollVel) * shakeDt;
-    this.shakeRoll += this.shakeRollVel * shakeDt;
+    advanceRecoil(this.shake, this.shakeVelocity, 235, 22, rawDt);
 
     // Optional keyboard arrow look fallback (automatically disabled for any arrow key bound to gameplay)
     const lookRight = !this.isCodeBoundToAnyAction("ArrowRight") && this.keys.has("ArrowRight");
@@ -1387,7 +1372,7 @@ class YueluBeaconGame {
     // 9. Update Viewmodel, Tactical Laser Sight, 3D World & Tactical HUD
     this.viewmodel.update(this.arsenal, this.physics, this.adsHeld, timeSec, rawDt);
     const fov =
-      75 -
+      HIP_FOV -
       this.viewmodel.adsBlend *
         (this.arsenal.activeWeapon === "special" && this.arsenal.specialKind === "pulse" ? 26 : 18);
 
@@ -1399,7 +1384,7 @@ class YueluBeaconGame {
     this.sceneManager.updateFrame({
       eyePos,
       lookDir: camLook,
-      cameraRoll: this.walkRoll + this.shakeRoll,
+      cameraRoll: this.walkRoll + this.shake.z,
       fov,
       laserOrigin: laser?.origin ?? null,
       laserTarget: laser?.target ?? null,
@@ -1763,7 +1748,7 @@ class YueluBeaconGame {
     this.sceneManager.updateFrame({
       eyePos: this.getEyePosition(),
       lookDir: this.getLookDirection(),
-      fov: 75,
+      fov: HIP_FOV,
       decks: this.decks,
       enemies: this.enemies,
       orbs: this.orbs,

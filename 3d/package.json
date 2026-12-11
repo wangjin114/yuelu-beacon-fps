@@ -13,7 +13,7 @@
     "test:enemies": "node --test tests/enemies-bosses.test.ts",
     "test:bundle": "node --test tests/standalone-bundle.test.mjs",
     "test:keys": "node --test tests/keybindings.test.ts",
-    "test": "node --test tests/extract-assets.test.mjs tests/physics.test.ts tests/combat-scoring.test.ts tests/enemies-bosses.test.ts tests/keybindings.test.ts tests/standalone-bundle.test.mjs",
+    "test": "node --test tests/extract-assets.test.mjs tests/physics.test.ts tests/combat-scoring.test.ts tests/enemies-bosses.test.ts tests/keybindings.test.ts tests/weapon-motion.test.ts tests/standalone-bundle.test.mjs",
     "build": "node scripts/extract-assets.mjs && node scripts/build-standalone.mjs"
   },
   "dependencies": {

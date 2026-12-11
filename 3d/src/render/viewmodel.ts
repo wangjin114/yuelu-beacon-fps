@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { ArsenalState, PlayerPhysicsState } from "../types.ts";
+import { advanceRecoil } from "./weapon-motion.ts";
 import type { MaterialLibrary } from "./materials.ts";
 
 interface ShellCasing {
@@ -1169,19 +1170,12 @@ export class ViewmodelController {
     this.fallPos += this.fallVel * dt;
 
     // 2nd-Order Hooke's Spring-Damper Recoil Solver (stiffer in ADS via AdsRecoilSpringMulti)
-    const stepDt = Math.min(dt, 0.033);
     const posK = 220 * (1 + this.adsBlend * 0.48);
     const posD = 24 * (1 + this.adsBlend * 0.35);
-    for (const axis of ["x", "y", "z"] as const) {
-      this.springVel[axis] += (-posK * this.springPos[axis] - posD * this.springVel[axis]) * stepDt;
-      this.springPos[axis] += this.springVel[axis] * stepDt;
-    }
+    advanceRecoil(this.springPos, this.springVel, posK, posD, dt);
     const rotK = 245 * (1 + this.adsBlend * 0.52);
     const rotD = 25 * (1 + this.adsBlend * 0.38);
-    for (const axis of ["x", "y", "z"] as const) {
-      this.springRotVel[axis] += (-rotK * this.springRot[axis] - rotD * this.springRotVel[axis]) * stepDt;
-      this.springRot[axis] += this.springRotVel[axis] * stepDt;
-    }
+    advanceRecoil(this.springRot, this.springRotVel, rotK, rotD, dt);
 
     // Active weapon visibility
     this.rifleGroup.visible = arsenal.activeWeapon === "rifle";
@@ -1263,6 +1257,7 @@ export class ViewmodelController {
     this.daggerWristPivot.rotation.set(0.74, 0.32, 0.26);
 
     // Solve dagger impact rebound spring & combo-chain residual decay
+    const stepDt = Math.min(dt, 0.033);
     this.daggerReboundVel += (-260 * this.daggerRebound - 24 * this.daggerReboundVel) * stepDt;
     this.daggerRebound += this.daggerReboundVel * stepDt;
     const carryDecay = Math.exp(-dt * 24);
