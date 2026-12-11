@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { ArsenalState, PlayerPhysicsState } from "../types.ts";
 import { advanceRecoil } from "./weapon-motion.ts";
+import { finishEquipment } from "./equipment-shells.ts";
 import type { MaterialLibrary } from "./materials.ts";
 
 interface ShellCasing {
@@ -221,7 +222,7 @@ export class ViewmodelController {
     // 3-point Call of Duty weapon showcase lighting rig
     const keyLight = new THREE.DirectionalLight(0xffe9cc, 2.65);
     keyLight.position.set(1.4, 2.6, 1.8);
-    const rimLight = new THREE.DirectionalLight(0x8ed6ff, 1.75);
+    const rimLight = new THREE.DirectionalLight(0xd4e3e9, 1.2);
     rimLight.position.set(-1.8, 1.3, 0.9);
     const bounceLight = new THREE.DirectionalLight(0xffb978, 0.85);
     bounceLight.position.set(0.2, -1.6, 1.1);
@@ -237,11 +238,11 @@ export class ViewmodelController {
     this.rifleGroup = new THREE.Group();
 
     // Stepped Upper & Lower Billet Receivers + Chamfered Top Cheek
-    const upperReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.044, 0.28), mats.gunmetal);
+    const upperReceiver = new THREE.Mesh(new RoundedBoxGeometry(0.052, 0.044, 0.28, 2, 0.005), mats.gunmetal);
     upperReceiver.position.set(0, 0.026, -0.21);
-    const lowerReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.042, 0.22), mats.darkSteel);
+    const lowerReceiver = new THREE.Mesh(new RoundedBoxGeometry(0.048, 0.042, 0.22, 2, 0.005), mats.darkSteel);
     lowerReceiver.position.set(0, -0.015, -0.19);
-    const magWell = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.046, 0.088), mats.darkSteel);
+    const magWell = new THREE.Mesh(new RoundedBoxGeometry(0.054, 0.046, 0.088, 2, 0.005), mats.darkSteel);
     magWell.position.set(0, -0.036, -0.275);
     const brassDeflector = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.022, 0.028), mats.gunmetal);
     brassDeflector.position.set(0.028, 0.024, -0.185);
@@ -277,15 +278,15 @@ export class ViewmodelController {
     trigger.rotation.x = 0.35;
 
     // Ergonomic Stippled FDE Pistol Grip
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.108, 0.046), mats.fdeTan);
+    const grip = new THREE.Mesh(new RoundedBoxGeometry(0.036, 0.108, 0.046, 2, 0.005), mats.fdeTan);
     grip.position.set(0, -0.072, -0.12);
     grip.rotation.x = 0.28;
-    const gripCap = new THREE.Mesh(new THREE.BoxGeometry(0.039, 0.014, 0.05), mats.polymer);
+    const gripCap = new THREE.Mesh(new RoundedBoxGeometry(0.039, 0.014, 0.05, 2, 0.005), mats.polymer);
     gripCap.position.set(0, -0.122, -0.105);
     gripCap.rotation.x = 0.28;
 
     // Octagonal M-LOK Ventilated Handguard + Heat Vents + Vertical Foregrip Stub
-    const hgCore = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.052, 0.31), mats.gunmetal);
+    const hgCore = new THREE.Mesh(new RoundedBoxGeometry(0.046, 0.052, 0.31, 2, 0.005), mats.gunmetal);
     hgCore.position.set(0, 0.018, -0.505);
     const hgSidePlateGeo = new THREE.BoxGeometry(0.054, 0.022, 0.042);
     for (let i = 0; i < 4; i++) {
@@ -315,7 +316,7 @@ export class ViewmodelController {
     frontBuis.position.set(0, 0.061, -0.625);
 
     // Side-Mounted AN/PEQ-15 Tactical Laser Module (Right Rail)
-    const peqBody = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.024, 0.086), mats.fdeTan);
+    const peqBody = new THREE.Mesh(new RoundedBoxGeometry(0.034, 0.024, 0.086, 2, 0.005), mats.fdeTan);
     peqBody.position.set(0.034, 0.024, -0.54);
     const peqLens = new THREE.Mesh(
       new THREE.CylinderGeometry(0.005, 0.005, 0.012, 8),
@@ -344,10 +345,10 @@ export class ViewmodelController {
     // Curved 30-Round Polymer PMAG with Brass Ammo Window & Baseplate
     this.rifleMagGroup = new THREE.Group();
     this.rifleMagGroup.position.set(0, -0.055, -0.278);
-    const magUpper = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.075, 0.062), mats.fdeTan);
+    const magUpper = new THREE.Mesh(new RoundedBoxGeometry(0.032, 0.075, 0.062, 2, 0.005), mats.fdeTan);
     magUpper.position.set(0, -0.028, 0);
     magUpper.rotation.x = -0.08;
-    const magLower = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.082, 0.062), mats.fdeTan);
+    const magLower = new THREE.Mesh(new RoundedBoxGeometry(0.032, 0.082, 0.062, 2, 0.005), mats.fdeTan);
     magLower.position.set(0, -0.098, -0.014);
     magLower.rotation.x = -0.24;
     const magWindow = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.052, 0.018), mats.brass);
@@ -405,9 +406,9 @@ export class ViewmodelController {
     // 2. Detailed Arc Tactical Shotgun (Stage 2 Special)
     // =========================================================================
     this.scatterGroup = new THREE.Group();
-    const sgReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.078, 0.34), mats.gunmetal);
+    const sgReceiver = new THREE.Mesh(new RoundedBoxGeometry(0.064, 0.078, 0.34, 2, 0.005), mats.gunmetal);
     sgReceiver.position.set(0, 0.012, -0.24);
-    const sgStock = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.092, 0.16), mats.polymer);
+    const sgStock = new THREE.Mesh(new RoundedBoxGeometry(0.048, 0.092, 0.16, 2, 0.005), mats.polymer);
     sgStock.position.set(0, -0.02, -0.02);
     const sgGrip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.105, 0.048), mats.polymer);
     sgGrip.position.set(0, -0.07, -0.11);
@@ -449,9 +450,9 @@ export class ViewmodelController {
     // 3. Detailed Piercing Rail-Pulse Rifle (Stages 3 & 4 Special)
     // =========================================================================
     this.pulseGroup = new THREE.Group();
-    const prChassis = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.076, 0.38), mats.gunmetal);
+    const prChassis = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.076, 0.38, 2, 0.005), mats.gunmetal);
     prChassis.position.set(0, 0.012, -0.23);
-    const prGrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.105, 0.046), mats.polymer);
+    const prGrip = new THREE.Mesh(new RoundedBoxGeometry(0.036, 0.105, 0.046, 2, 0.005), mats.polymer);
     prGrip.position.set(0, -0.07, -0.12);
     prGrip.rotation.x = 0.26;
     const prCapLeft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 10), mats.oliveArmor);
@@ -493,10 +494,10 @@ export class ViewmodelController {
     const exhaustBell = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.054, 0.14, 14), mats.gunmetal);
     exhaustBell.rotation.x = Math.PI / 2;
     exhaustBell.position.set(0, 0.018, 0.06);
-    const rpgRearGrip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.105, 0.044), mats.fdeTan);
+    const rpgRearGrip = new THREE.Mesh(new RoundedBoxGeometry(0.034, 0.105, 0.044, 2, 0.005), mats.fdeTan);
     rpgRearGrip.position.set(0, -0.068, -0.14);
     rpgRearGrip.rotation.x = 0.22;
-    const rpgFrontGrip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.1, 0.042), mats.polymer);
+    const rpgFrontGrip = new THREE.Mesh(new RoundedBoxGeometry(0.034, 0.1, 0.042, 2, 0.005), mats.polymer);
     rpgFrontGrip.position.set(0, -0.066, -0.42);
 
     // PG-7VM Stepped Double-Cone Shaped Charge Warhead + Piezo Nose Probe
@@ -578,6 +579,7 @@ export class ViewmodelController {
     );
 
     this.daggerGroup.add(dgGrip, dgPommelRing, dgGuard, bladeAssembly);
+    finishEquipment(this.rifleGroup, this.scatterGroup, this.pulseGroup, this.rocketGroup, this.daggerGroup, mats);
     this.daggerGroup.position.set(0, 0, 0.022);
     this.daggerGroup.visible = false;
 
@@ -846,7 +848,12 @@ export class ViewmodelController {
     const housing = new THREE.Mesh(new THREE.ExtrudeGeometry(outline, {
       depth: 0.05, bevelEnabled: true, bevelSize: 0.0011, bevelThickness: 0.0016, bevelSegments: 1
     }).translate(0, 0, -0.025), this.mats.gunmetal);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(width - 0.005, 0.009, 0.058), this.mats.darkSteel);
+    const rim = new THREE.Mesh(new THREE.ExtrudeGeometry(outline, {
+      depth: 0.0015, bevelEnabled: true, bevelSize: 0.00055, bevelThickness: 0.0008, bevelSegments: 2
+    }), this.mats.fdeTan);
+    rim.position.z = 0.0268;
+    g.add(rim);
+    const base = new THREE.Mesh(new RoundedBoxGeometry(width - 0.005, 0.009, 0.058, 2, 0.002), this.mats.darkSteel);
     base.position.y = -height * 0.5 - 0.006;
 
     if (withHoodBolts) {

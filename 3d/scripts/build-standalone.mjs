@@ -41,6 +41,7 @@ async function buildStandaloneHtml() {
   const result = await esbuild.build({
     entryPoints: [path.join(ROOT, "src", "main.ts")],
     bundle: true,
+    loader: { ".webp": "dataurl" },
     format: "iife",
     platform: "browser",
     target: ["es2022"],

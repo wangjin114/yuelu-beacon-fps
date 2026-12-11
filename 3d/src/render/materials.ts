@@ -1,6 +1,18 @@
 import * as THREE from "three";
 
+import asphaltUrl from "./art/aggregate.webp";
+import groundUrl from "./art/forest-floor.webp";
+import treeUrl from "./art/tree_small_02.webp";
+import shrubUrl from "./art/shrub_02.webp";
+import daylightUrl from "./art/daylight.webp";
+import twilightUrl from "./art/twilight.webp";
+
 export interface MaterialLibrary {
+  daylight: THREE.Texture;
+  twilight: THREE.Texture;
+  ground: THREE.MeshStandardMaterial;
+  tree: THREE.MeshBasicMaterial;
+  shrub: THREE.MeshBasicMaterial;
   asphalt: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
   riverfrontFacade: THREE.MeshStandardMaterial;
@@ -20,8 +32,6 @@ export interface MaterialLibrary {
   glazedRoof: THREE.MeshStandardMaterial;
   crimsonTrim: THREE.MeshStandardMaterial;
   goldTrim: THREE.MeshStandardMaterial;
-  foliageDark: THREE.MeshStandardMaterial;
-  foliageMid: THREE.MeshStandardMaterial;
   bark: THREE.MeshStandardMaterial;
   water: THREE.MeshStandardMaterial;
   coolant: THREE.MeshStandardMaterial;
@@ -76,38 +86,28 @@ export function createMaterialLibrary(
     return m;
   };
 
-  // 1. Tactical Road Asphalt with aggregate & subtle lane wear
-  const asphaltMap = trackTex(
-    makeCanvasTex(
-      256,
-      256,
-      (ctx, w, h) => {
-        ctx.fillStyle = "#23282e";
-        ctx.fillRect(0, 0, w, h);
-        for (let i = 0; i < 2400; i++) {
-          const v = 26 + Math.floor(seededNoise(i) * 28);
-          ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-          ctx.fillRect(seededNoise(i + 9) * w, seededNoise(i + 41) * h, 2, 2);
-        }
-        // Subtle tire wear tracks & center dashed tactical line
-        ctx.fillStyle = "rgba(18, 21, 25, 0.42)";
-        ctx.fillRect(0, 56, w, 34);
-        ctx.fillRect(0, 166, w, 34);
-        ctx.fillStyle = "rgba(218, 178, 108, 0.55)";
-        ctx.fillRect(24, 125, 92, 6);
-      },
-      28,
-      3
-    )
-  );
-
-  const asphalt = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: asphaltMap,
-      roughness: 0.68,
-      metalness: 0.12
-    })
-  );
+  const loader = new THREE.TextureLoader();
+  function photograph(url: string, tile = false) {
+    const map = trackTex(loader.load(url));
+    map.colorSpace = THREE.SRGBColorSpace;
+    if (tile) {
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.anisotropy = 4;
+    }
+    return map;
+  }
+  const daylight = photograph(daylightUrl), twilight = photograph(twilightUrl);
+  daylight.mapping = twilight.mapping = THREE.EquirectangularReflectionMapping;
+  const cutout = (url: string) => trackMat(new THREE.MeshBasicMaterial({
+    map: photograph(url), side: THREE.DoubleSide, alphaTest: 0.35
+  }));
+  const tree = cutout(treeUrl), shrub = cutout(shrubUrl);
+  const ground = trackMat(new THREE.MeshStandardMaterial({
+    color: "#92a47b", map: photograph(groundUrl, true), vertexColors: true, roughness: 0.97
+  }));
+  const asphalt = trackMat(new THREE.MeshStandardMaterial({
+    color: "#999e9f", map: photograph(asphaltUrl, true), roughness: 0.85, metalness: 0.03
+  }));
 
   // 2. Weathered Tactical Concrete
   const concreteMap = trackTex(
@@ -376,33 +376,6 @@ export function createMaterialLibrary(
     })
   );
 
-  const foliageMap = trackTex(
-    makeCanvasTex(64, 64, (ctx, w, h) => {
-      ctx.fillStyle = "#2c463b";
-      ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 500; i++) {
-        const g = 52 + Math.floor(seededNoise(i * 17) * 38);
-        ctx.fillStyle = `rgb(${Math.floor(g * 0.62)},${g},${Math.floor(g * 0.78)})`;
-        ctx.fillRect(seededNoise(i * 3) * w, seededNoise(i * 9) * h, 3, 2);
-      }
-    })
-  );
-  const foliageDark = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: foliageMap,
-      roughness: 0.9,
-      metalness: 0.02
-    })
-  );
-  const foliageMid = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: foliageMap,
-      color: "#a8cf9e",
-      roughness: 0.88,
-      metalness: 0.02
-    })
-  );
-
   const bark = trackMat(
     new THREE.MeshStandardMaterial({
       color: "#4a382c",
@@ -589,6 +562,7 @@ export function createMaterialLibrary(
   const sharedMaterials = new Set<THREE.Material>(materials);
 
   return {
+    daylight, twilight, tree, shrub, ground,
     asphalt,
     concrete,
     riverfrontFacade,
@@ -608,8 +582,6 @@ export function createMaterialLibrary(
     glazedRoof,
     crimsonTrim,
     goldTrim,
-    foliageDark,
-    foliageMid,
     bark,
     water,
     coolant,

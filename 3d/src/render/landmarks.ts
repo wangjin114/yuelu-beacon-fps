@@ -79,8 +79,23 @@ function batchScenery(group: THREE.Group, repeated: Set<THREE.BufferGeometry>): 
   }
 }
 
-function buildHills(stage: StageConfig): THREE.Mesh {
+// Two orthogonal views baked from the same tree, with a shared foot position.
+function crossedFoliage(): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    -0.5,0,0, 0.5,0,0, 0.5,1,0, -0.5,1,0,
+    0,0,-0.5, 0,0,0.5, 0,1,0.5, 0,1,-0.5
+  ], 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute([
+    0,0, 0.5,0, 0.5,1, 0,1, 0.5,0, 1,0, 1,1, 0.5,1
+  ], 2));
+  geometry.setIndex([0,1,2,0,2,3,4,5,6,4,6,7]);
+  return geometry;
+}
+
+function buildHills(stage: StageConfig, material: THREE.Material): THREE.Mesh {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+  const uvs: number[] = [];
   const distances = [0, 7, 24, 44, 68, 96];
   const ridge = stage.theme === "ridge";
   const lower = new THREE.Color(ridge ? "#383e48" : "#485044");
@@ -91,7 +106,8 @@ function buildHills(stage: StageConfig): THREE.Mesh {
         const y = hillsideHeight(x, side, j, ridge);
         positions.push(x, y, side * (stage.halfWidthZ + 0.1 + distance));
         const shade = lower.clone().lerp(upper, THREE.MathUtils.clamp((y + 2) / 26, 0, 1));
-        colors.push(shade.r, shade.g, shade.b);
+        colors.push(0.5 + shade.r, 0.54 + shade.g, 0.46 + shade.b);
+        uvs.push(x / 5, distance / 5);
         if (j > 0 && x > -94) {
           const a = positions.length / 3 - 1, b = a - distances.length;
           if (side < 0) indices.push(b - 1, a - 1, a, b - 1, a, b);
@@ -103,9 +119,10 @@ function buildHills(stage: StageConfig): THREE.Mesh {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  return new THREE.Mesh(geometry, material);
 }
 
 function hillsideHeight(x: number, side: number, row: number, ridge: boolean): number {
@@ -137,7 +154,29 @@ export function buildStageLandmarks(
   // Per-stage shared geometries (disposed cleanly together when stage unloads)
   const postGeo = new THREE.BoxGeometry(0.14, 0.85, 0.14);
   const repeated = new Set<THREE.BufferGeometry>([postGeo]);
-  if (stage.theme === "mountain" || stage.theme === "ridge") group.add(buildHills(stage));
+  if (stage.theme === "mountain" || stage.theme === "ridge") {
+    group.add(buildHills(stage, mats.ground));
+    const foliage = crossedFoliage();
+    repeated.add(foliage);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < (stage.endX + 75) / 3.7; i++) {
+        const x = -18 + i * 3.7 + 2.2 * Math.sin(i * 7.9 + side);
+        const row = 2 + (i % 3);
+        const tall = 5.8 + 2.6 * Math.sin(i * 3.7 + side);
+        const crown = new THREE.Mesh(foliage, mats.tree);
+        crown.scale.set(tall * (1.2 + 0.23 * Math.sin(i)), tall, tall * 1.22);
+        crown.rotation.y = i * 1.87;
+        crown.position.set(x, hillsideHeight(x, side, row, stage.theme === "ridge") - 0.45,
+          side * (stage.halfWidthZ + [24, 44, 68][row - 2]));
+        group.add(crown);
+        const shrub = new THREE.Mesh(foliage, mats.shrub);
+        shrub.scale.set(1.4, 1.1 + 0.28 * Math.cos(i), 1.4);
+        shrub.rotation.y = i;
+        shrub.position.set(x, -0.4, side * (stage.halfWidthZ + 2 + i % 4));
+        group.add(shrub);
+      }
+    }
+  }
 
   // =========================================================================
   // 1. Roadway Segments, Curbs, W-Beam Guardrails & Chasm Bulkheads
@@ -151,6 +190,9 @@ export function buildStageLandmarks(
   }
   spans.push([cursorX, stage.endX + 24]);
 
+  const paint = new THREE.MeshStandardMaterial({ color: "#d0b37c", roughness: 0.96 });
+  const dash = new THREE.PlaneGeometry(2.6, 0.13).rotateX(-Math.PI / 2);
+  repeated.add(dash);
   for (const [x0, x1] of spans) {
     const len = x1 - x0;
     if (len <= 0.1) continue;
@@ -159,9 +201,18 @@ export function buildStageLandmarks(
       new THREE.BoxGeometry(len, 1.2, roadWidth),
       stage.theme === "factory" ? mats.steel : mats.asphalt
     );
+    if (stage.theme !== "factory") {
+      const uv = roadMesh.geometry.attributes.uv, pos = roadMesh.geometry.attributes.position;
+      for (let i = 8; i < 12; i++) uv.setXY(i, (pos.getX(i) + midX) / 4.5, pos.getZ(i) / 4.5);
+    }
     roadMesh.position.set(midX, -0.6, 0);
     roadMesh.receiveShadow = true;
     group.add(roadMesh);
+    for (let x = Math.ceil((x0 + 1.31) / 7) * 7; x <= x1 - 1.31; x += 7) {
+      const stripe = new THREE.Mesh(dash, paint);
+      stripe.position.set(x, 0.012, 0);
+      group.add(stripe);
+    }
 
     // Raised concrete curbs + steel W-beam highway guardrails + posts
     for (const side of [-1, 1]) {
@@ -257,6 +308,41 @@ export function buildStageLandmarks(
     const canopy = new THREE.Mesh(canopyGeo, archMat);
     canopy.scale.set(20.2, 1, 12.5);
     stadiumGroup.add(bowlWall, clerestory, canopy);
+    // Terraced entrance follows the oval; columns interrupt the recessed gallery behind it.
+    const gallery = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1.5, 60), mats.darkSteel);
+    gallery.scale.set(17.1, 1, 10.1);
+    gallery.position.y = 1.95;
+    stadiumGroup.add(gallery);
+    for (let tier = 0; tier < 3; tier++) {
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.28, 60), mats.stone);
+      plinth.position.y = 0.14 + tier * 0.28;
+      plinth.scale.set(20.2 - tier * 0.8, 1, 12.8 - tier * 0.65);
+      stadiumGroup.add(plinth);
+    }
+    const pier = new THREE.BoxGeometry(0.38, 2, 0.55);
+    repeated.add(pier);
+    for (let i = 0; i < 32; i++) {
+      const a = i * Math.PI / 16;
+      const column = new THREE.Mesh(pier, facade);
+      column.position.set(17.35 * Math.cos(a), 1.79, 10.24 * Math.sin(a));
+      column.rotation.y = -a;
+      stadiumGroup.add(column);
+    }
+    // Road-facing concourse: three low bays beneath a projecting metal canopy.
+    const concourse = new THREE.Group();
+    concourse.position.set(0, 0, 10.4);
+    const canopySlab = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.24, 3.9), archMat);
+    canopySlab.position.set(0, 3.4, 0.8);
+    concourse.add(canopySlab);
+    for (let bay = -1; bay <= 1; bay++) {
+      const door = new THREE.Mesh(new THREE.BoxGeometry(3.9, 2.28, 0.2), amberGlass);
+      door.position.set(bay * 4.3, 1.85, 0.23);
+      const post = new THREE.Mesh(pier, facade);
+      post.scale.set(0.8, 1.4, 0.8);
+      post.position.set(bay * 4.3 - 1.98, 1.87, 2.1);
+      concourse.add(door, post);
+    }
+    stadiumGroup.add(concourse);
     const strut = new THREE.CylinderGeometry(0.135, 0.19, 1, 6);
     repeated.add(strut);
     for (let i = 0; i < 32; i++) {
@@ -295,92 +381,21 @@ export function buildStageLandmarks(
       side: THREE.DoubleSide
     });
     const lampConeGeo = new THREE.ConeGeometry(2.8, 5.4, 12, 1, true);
-    const trunkGeo = new THREE.CylinderGeometry(0.2, 0.42, 1, 8);
-    const branchGeo = new THREE.CylinderGeometry(0.08, 0.14, 1.4, 6);
-    const camphorCrownGeo = new THREE.DodecahedronGeometry(1.75, 0);
-    const boulderGeo = new THREE.DodecahedronGeometry(1.35, 0);
-    const pineTierGeo = new THREE.ConeGeometry(1, 1, 14, 2);
-    const needles = pineTierGeo.attributes.position;
-    for (let i = 0; i < needles.count; i++) {
-      const x = needles.getX(i), y = needles.getY(i), z = needles.getZ(i);
-      if (y > 0.45) continue;
-      const angle = Math.atan2(x, z);
-      const lobes = 0.5 + 0.5 * Math.cos(angle * 7);
-      const radius = 0.81 + 0.24 * lobes + 0.07 * Math.sin(3 * angle + y);
-      needles.setXYZ(i, x * radius, y - 0.15 * lobes, z * radius);
-    }
-    pineTierGeo.computeVertexNormals();
-    for (const geo of [trunkGeo, branchGeo, camphorCrownGeo, pineTierGeo, boulderGeo]) repeated.add(geo);
-
-    // Clumps on the far slope break up its edge without adding detail to the road itself.
-    for (const side of [-1, 1]) {
-      for (let x = -6; x < stage.endX + 60; x += 22) {
-        for (const offset of [0, 11]) {
-          const row = (x + offset) % 3 === 0 ? 4 : 3;
-          const z = side * (stage.halfWidthZ + 0.1 + (row === 3 ? 44 : 68));
-          const px = x + offset;
-          const terrainY = hillsideHeight(px, side, row, false);
-          const scale = 1.3 + 0.35 * Math.sin(px * 1.7 + side);
-          const trunk = new THREE.Mesh(trunkGeo, mats.bark);
-          trunk.position.set(px, terrainY + 1.5 * scale, z);
-          trunk.scale.set(scale, 3.1 * scale, scale);
-          const crown = new THREE.Mesh(camphorCrownGeo, mats.foliageMid);
-          crown.position.set(px, terrainY + 3.6 * scale, z);
-          crown.scale.set(1.6 * scale, 1.15 * scale, 1.34 * scale);
-          group.add(trunk, crown);
-        }
-      }
-    }
+    const roadsideTree = crossedFoliage();
+    const boulderGeo = new THREE.IcosahedronGeometry(1.35, 1);
+    repeated.add(roadsideTree);
+    repeated.add(boulderGeo);
 
     for (let x = 8; x < stage.endX; x += 13) {
       for (const side of [-1, 1]) {
         if (side < 0 && x >= 22 && x <= 88) continue;
         const z = side * (stage.halfWidthZ + 3.6 + ((x * 3) % 5));
         const row = (x - 8) / 13;
-        const isCamphor = (row + (side > 0 ? 1 : 0)) % 3 !== 0;
-
-        const tree = new THREE.Group();
-        tree.position.set(x, 0, z);
-        const lean = ((x % 7) - 3) * 0.02;
-        tree.rotation.z = lean;
-        tree.rotation.y = row * 1.31 + side * 0.8;
-        tree.scale.setScalar(0.85 + 0.32 * (0.5 + 0.5 * Math.sin(row * 2.67 + side)));
-
-        const trunkH = isCamphor ? 3.2 : 3.8;
-        const trunk = new THREE.Mesh(trunkGeo, mats.bark);
-        trunk.scale.y = trunkH;
-        trunk.position.y = trunkH * 0.5;
-        tree.add(trunk);
-
-        if (isCamphor) {
-          // Broadleaf Yuelu Camphor tree with 3 lush clustered crowns + branches
-          for (const [bx, by, bz, s] of [
-            [0, 4.2, 0, 1.25],
-            [-0.95, 3.5, 0.65, 0.92],
-            [0.9, 3.6, -0.55, 0.96]
-          ]) {
-            const branch = new THREE.Mesh(branchGeo, mats.bark);
-            branch.position.set(bx * 0.5, by - 0.8, bz * 0.5);
-            branch.rotation.z = -bx * 0.45;
-            const crown = new THREE.Mesh(
-              camphorCrownGeo,
-              s > 1 ? mats.foliageMid : mats.foliageDark
-            );
-            crown.scale.set(s, s * 0.78, s);
-            crown.position.set(bx, by, bz);
-            tree.add(branch, crown);
-          }
-        } else {
-          // 4-Tier Layered Yuelu Mountain Pine
-          const tiers = [[2.55, 2.9, 3.1], [2.05, 2.6, 4.4], [1.5, 2.3, 5.7], [0.95, 1.8, 6.9]];
-          tiers.forEach(([radius, height, y], idx) => {
-            const tier = new THREE.Mesh(pineTierGeo, idx % 2 === 0 ? mats.foliageDark : mats.foliageMid);
-            tier.scale.set(radius, height, radius);
-            tier.position.y = y;
-            tier.rotation.y = idx * 0.7 + x * 0.1;
-            tree.add(tier);
-          });
-        }
+        const tree = new THREE.Mesh(roadsideTree, mats.tree);
+        tree.position.set(x, -0.32, z);
+        tree.rotation.y = row * 1.31 + side;
+        const h = 7.4 + 1.7 * Math.sin(x + side);
+        tree.scale.set(h * 0.91, h, h * 0.91);
         group.add(tree);
 
         // Roadside Mountain Boulders
@@ -553,6 +568,18 @@ export function buildStageLandmarks(
       const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.88, roadWidth + 2.4), mats.darkSteel);
       roofBeam.position.set(x, 10.4, 0);
       group.add(roofBeam);
+      const lowerChord = new THREE.Mesh(roofPanel, mats.darkSteel);
+      lowerChord.scale.set(0.28, 0.18, roadWidth + 1.8);
+      lowerChord.position.set(x, 8.85, 0);
+      group.add(lowerChord);
+      for (let bay = 0; bay < 8; bay++) {
+        const z = -roadWidth / 2 + bay * roadWidth / 8;
+        const strut = strutBetween(roofPanel, mats.steel,
+          new THREE.Vector3(x, bay % 2 ? 8.85 : 10.35, z),
+          new THREE.Vector3(x, bay % 2 ? 10.35 : 8.85, z + roadWidth / 8));
+        strut.scale.x = strut.scale.z = 0.17;
+        group.add(strut);
+      }
 
       // Sawtooth industrial roof, with a glazed vertical face at each high edge.
       const roof = new THREE.Mesh(roofPanel, mats.darkSteel);
@@ -621,6 +648,24 @@ export function buildStageLandmarks(
         const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 3.4, 10), mats.crimsonTrim);
         col.position.set(px, 2.1, pz);
         pavilion.add(col);
+      }
+    }
+    // Stone approach and timber lattice below the eaves.
+    for (let i = 0; i < 4; i++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16 * (i + 1), 0.52), mats.stone);
+      step.position.set(0, 0.08 * (i + 1), 4.8 - i * 0.48);
+      pavilion.add(step);
+    }
+    const baluster = new THREE.BoxGeometry(0.105, 0.85, 0.105);
+    repeated.add(baluster);
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.4), mats.crimsonTrim);
+      rail.position.set(side * 2.1, 1.45, 0);
+      pavilion.add(rail);
+      for (let z = -1.8; z <= 1.81; z += 0.4) {
+        const upright = new THREE.Mesh(baluster, mats.crimsonTrim);
+        upright.position.set(side * 2.1, 1, z);
+        pavilion.add(upright);
       }
     }
     const pavRoof1 = new THREE.Mesh(hippedRoof(3.65, 3.65, 1.49), mats.glazedRoof);
@@ -707,6 +752,15 @@ export function buildStageLandmarks(
         );
         arch.position.set(archCenterX, -1.5, z);
         group.add(arch);
+        const innerArch = new THREE.Mesh(new THREE.TorusGeometry(26.4, 0.23, 8, 42, Math.PI), mats.steel);
+        innerArch.position.copy(arch.position);
+        group.add(innerArch);
+        for (let j = 0; j < 24; j++) {
+          const a = j * Math.PI / 24, b = (j + 1) * Math.PI / 24;
+          const point = (radius: number, angle: number) => new THREE.Vector3(
+            archCenterX + radius * Math.cos(angle), -1.5 + radius * Math.sin(angle), z);
+          group.add(strutBetween(tieGeo, mats.steel, point(j % 2 ? 28 : 26.4, a), point(j % 2 ? 26.4 : 28, b)));
+        }
 
         for (let dx = -20; dx <= 20; dx += 8) {
           const h = Math.sqrt(Math.max(4, 28 * 28 - dx * dx)) - 1.5;

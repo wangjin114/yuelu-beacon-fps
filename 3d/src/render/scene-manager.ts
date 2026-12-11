@@ -35,30 +35,6 @@ interface PickupVisual {
   baseY: number;
 }
 
-function buildSky(horizon: THREE.Color, zenith: THREE.Color): THREE.Mesh {
-  const geometry = new THREE.SphereGeometry(1, 20, 24);
-  const positions = geometry.getAttribute("position");
-  const colors = new Float32Array(positions.count * 3);
-  const color = new THREE.Color();
-  for (let i = 0; i < positions.count; i++) {
-    const elevation = Math.max(0, positions.getY(i));
-    color.copy(horizon).lerp(zenith, 1 - Math.exp(-3.8 * elevation));
-    color.toArray(colors, i * 3);
-  }
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const material = new THREE.MeshBasicMaterial({
-    vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false, depthWrite: false
-  });
-  // Fill only the pixels left clear by opaque scenery, including when the camera tilts.
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
-      "#include <project_vertex>\n gl_Position.z = gl_Position.w;");
-  };
-  const sky = new THREE.Mesh(geometry, material);
-  sky.renderOrder = 100;
-  return sky;
-}
-
 function buildSandbagGeometry(sides: number, rings: number): THREE.BufferGeometry {
   const geometry = new THREE.SphereGeometry(1, sides, rings).rotateX(Math.PI / 2);
   const positions = geometry.getAttribute("position");
@@ -85,7 +61,6 @@ export class TacticalSceneManager {
   private readonly mats: MaterialLibrary;
 
   private stageGroup: THREE.Group | null = null;
-  private sky: THREE.Mesh | null = null;
   private landmarks: StageLandmarkHandles | null = null;
   private deckMeshes = new Map<string, THREE.Group>();
   private enemyHandles = new Map<number, EnemyMeshHandle>();
@@ -252,28 +227,24 @@ export class TacticalSceneManager {
 
     // 1. Call of Duty atmospheric lighting & fog per stage
     if (stage.theme === "mountain") {
-      this.scene.background = new THREE.Color("#3f516b");
       this.scene.fog = new THREE.FogExp2("#b1907f", 0.0085);
       this.sunLight.color.set("#ffddae");
       this.sunLight.intensity = 2.1;
       this.hemiLight.color.set("#dce5f4");
       this.hemiLight.groundColor.set("#72675f");
     } else if (stage.theme === "factory") {
-      this.scene.background = new THREE.Color("#121620");
       this.scene.fog = new THREE.FogExp2("#1a1e29", 0.011);
       this.sunLight.color.set("#ffb870");
       this.sunLight.intensity = 1.25;
       this.hemiLight.color.set("#7284a8");
       this.hemiLight.groundColor.set("#261d1c");
     } else if (stage.theme === "ridge") {
-      this.scene.background = new THREE.Color("#0e192b");
       this.scene.fog = new THREE.FogExp2("#182942", 0.009);
       this.sunLight.color.set("#b8d8ff");
       this.sunLight.intensity = 1.55;
       this.hemiLight.color.set("#7ca4d4");
       this.hemiLight.groundColor.set("#192231");
     } else {
-      this.scene.background = new THREE.Color("#203344");
       this.scene.fog = new THREE.FogExp2("#395463", 0.0082);
       this.sunLight.color.set("#ffdca8");
       this.sunLight.intensity = 1.95;
@@ -281,8 +252,11 @@ export class TacticalSceneManager {
       this.hemiLight.groundColor.set("#20343d");
     }
 
-    this.sky = buildSky(this.scene.fog.color, this.scene.background);
-    root.add(this.sky);
+    const daylight = stage.theme === "mountain" || stage.theme === "river";
+    const panorama = daylight ? this.mats.daylight : this.mats.twilight;
+    this.scene.background = panorama;
+    this.scene.backgroundIntensity = daylight ? 0.9 : stage.theme === "factory" ? 0.21 : 0.38;
+    this.scene.backgroundRotation.y = 0.44;
 
     // 2. Landmarks & Roadways
     this.landmarks = buildStageLandmarks(stage, this.mats);
@@ -876,7 +850,6 @@ export class TacticalSceneManager {
 
     // Camera pose, tactical roll tilt & SmoothDamp ADS FOV
     this.camera.position.set(eyePos.x, eyePos.y, eyePos.z);
-    this.sky?.position.copy(this.camera.position);
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(eyePos.x + lookDir.x, eyePos.y + lookDir.y, eyePos.z + lookDir.z);
     if (Math.abs(cameraRoll) > 0.0001) {
