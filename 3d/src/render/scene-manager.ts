@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { supplyCase } from "./machinery.ts";
 import type {
   EnemyInstance,
   EnergyOrb,
@@ -233,11 +234,11 @@ export class TacticalSceneManager {
       this.hemiLight.color.set("#dce5f4");
       this.hemiLight.groundColor.set("#72675f");
     } else if (stage.theme === "factory") {
-      this.scene.fog = new THREE.FogExp2("#1a1e29", 0.011);
-      this.sunLight.color.set("#ffb870");
-      this.sunLight.intensity = 1.25;
+      this.scene.fog = new THREE.FogExp2("#243c48", 0.018);
+      this.sunLight.color.set("#b1d6f2");
+      this.sunLight.intensity = 1.05;
       this.hemiLight.color.set("#7284a8");
-      this.hemiLight.groundColor.set("#261d1c");
+      this.hemiLight.groundColor.set("#483228");
     } else if (stage.theme === "ridge") {
       this.scene.fog = new THREE.FogExp2("#182942", 0.009);
       this.sunLight.color.set("#b8d8ff");
@@ -255,8 +256,10 @@ export class TacticalSceneManager {
     const daylight = stage.theme === "mountain" || stage.theme === "river";
     const panorama = daylight ? this.mats.daylight : this.mats.twilight;
     this.scene.background = panorama;
-    this.scene.backgroundIntensity = daylight ? 0.9 : stage.theme === "factory" ? 0.21 : 0.38;
-    this.scene.backgroundRotation.y = 0.44;
+    this.scene.environment = panorama;
+    this.scene.environmentIntensity = stage.theme === "factory" ? 0.37 : daylight ? 0.52 : 0.62;
+    this.scene.backgroundIntensity = daylight ? 0.9 : stage.theme === "factory" ? 0.1 : 0.23;
+    this.scene.backgroundRotation.y = this.scene.environmentRotation.y = 0.44;
 
     // 2. Landmarks & Roadways
     this.landmarks = buildStageLandmarks(stage, this.mats);
@@ -446,31 +449,10 @@ export class TacticalSceneManager {
       }
 
       if (b.material === "crate") {
-        // Military Pelican Supply Case on Slatted Shipping Pallet
-        const crGroup = new THREE.Group();
-        crGroup.position.set(cx, b.minY, cz);
-        const pallet = new THREE.Mesh(new THREE.BoxGeometry(sx * 1.04, 0.14, sz * 1.04), this.mats.bark);
-        pallet.position.y = 0.07;
-        const mainCase = new THREE.Mesh(
-          new THREE.BoxGeometry(sx * 0.94, sy * 0.68, sz * 0.94),
-          this.mats.crate
-        );
-        mainCase.position.y = 0.14 + sy * 0.34;
-        mainCase.castShadow = true;
-        mainCase.receiveShadow = true;
-        const lidRim = new THREE.Mesh(
-          new THREE.BoxGeometry(sx * 0.98, 0.08, sz * 0.98),
-          this.mats.darkSteel
-        );
-        lidRim.position.y = 0.14 + sy * 0.54;
-        const topBox = new THREE.Mesh(
-          new THREE.BoxGeometry(sx * 0.62, sy * 0.22, sz * 0.56),
-          this.mats.oliveArmor
-        );
-        topBox.position.set(0.05, 0.14 + sy * 0.79, -0.06);
-        topBox.rotation.y = 0.22;
-        crGroup.add(pallet, mainCase, lidRim, topBox);
-        root.add(crGroup);
+        const cargo = supplyCase(this.mats);
+        cargo.position.set(cx, b.minY, cz);
+        cargo.scale.set(sx / 1.4, sy / 1.25, sz / 1.4);
+        root.add(cargo);
         continue;
       }
 
@@ -893,6 +875,13 @@ export class TacticalSceneManager {
     // Decay transient lights
     this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 42);
     this.blastLight.intensity = Math.max(0, this.blastLight.intensity - dt * 28);
+
+    if (this.landmarks) {
+      if (this.landmarks.waterMesh && this.mats.water.bumpMap) {
+        this.mats.water.bumpMap.offset.set(timeSec * 0.009, timeSec * 0.013);
+      }
+      for (const fan of this.landmarks.fans) fan.rotation.z = timeSec * 1.65;
+    }
 
     // Sync moving decks
     for (const d of decks) {

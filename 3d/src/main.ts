@@ -706,6 +706,7 @@ class YueluBeaconGame {
       .filter(g => g.x >= activeSec.spawnX - 3 && !this.collectedGearIds.has(g.id));
 
     this.hud.clearTransientHud();
+    this.viewmodel.setStageLighting(this.stage.theme);
     this.sceneManager.loadStage(this.stage, this.decks, this.enemies, this.supplies, this.gear);
   }
 
@@ -882,7 +883,7 @@ class YueluBeaconGame {
       this.sound.playCue("emptyClick");
       this.arsenal.fireCooldown = 0.26;
       this.hud.pushBanner(
-        `主步枪弹药耗尽 · 按 [${this.keyLabel("slot2")}] 切换战术匕首近战突进或寻找弹药箱`,
+        `主步枪弹药耗尽 · 按 [${this.keyLabel("slot2")}] 切换龙牙爪刀近战突进或寻找弹药箱`,
         2.2
       );
       return;

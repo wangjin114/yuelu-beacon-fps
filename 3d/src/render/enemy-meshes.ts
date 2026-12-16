@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { panel, reactorHousing, shutterFace } from "./machinery.ts";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { EnemyInstance, EnergyOrb } from "../types.ts";
 import type { MaterialLibrary } from "./materials.ts";
@@ -112,8 +113,9 @@ export function createEnemyMesh(
 
   const hullMat = new THREE.MeshStandardMaterial({
     color: enemy.type === "target" ? "#9d6a50" : "#75333b",
-    roughness: 0.42,
-    metalness: 0.36
+    map: mats.enamel.map, normalMap: mats.enamel.normalMap,
+    roughnessMap: mats.enamel.roughnessMap, metalnessMap: mats.enamel.metalnessMap,
+    roughness: 0.52, metalness: 0.48
   });
 
   const visorMat = new THREE.MeshStandardMaterial({
@@ -253,6 +255,17 @@ export function createEnemyMesh(
       const rearSpur = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.08), mats.gunmetal);
       rearSpur.position.set(-0.14, -0.82, 0);
 
+      const greave = new THREE.Mesh(panel(0.21, 0.31, 0.064, 0.04), mats.enamel);
+      greave.rotation.y = Math.PI / 2;
+      greave.rotateX(-0.38);
+      greave.position.set(0.088, -0.637, 0);
+      const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.069, 0.069, 0.24, 10), mats.darkSteel);
+      bearing.rotation.x = Math.PI / 2;
+      bearing.position.copy(kneeHub.position);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.247, 6), mats.brass);
+      cap.rotation.copy(bearing.rotation);
+      cap.position.copy(bearing.position);
+      leg.add(greave, bearing, cap);
       leg.add(hipDrum, femur, kneeHub, piston, shin, ankle, rearSpur);
       batchRigidParts(leg);
       return leg;
@@ -278,7 +291,7 @@ export function createEnemyMesh(
     mainHull.rotation.x = -Math.PI / 2;
     mainHull.position.set(0.02, 1.24, 0);
     mainHull.castShadow = true;
-    const glacisPlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.78), mats.oliveArmor);
+    const glacisPlate = new THREE.Mesh(panel(0.78, 0.42, 0.24, 0.08).rotateY(Math.PI / 2), mats.oliveArmor);
     glacisPlate.position.set(0.4, 1.2, 0);
     glacisPlate.rotation.z = 0.32;
     const rearPack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.48, 0.68), mats.darkSteel);
@@ -294,9 +307,43 @@ export function createEnemyMesh(
 
     // Chest HNU defense emblem medallion
     const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.13, 16), badgeMaterial());
-    emblem.position.set(0.518, 1.239, 0);
+    emblem.position.set(0.528, 1.243, 0);
     emblem.rotation.y = Math.PI / 2;
     emblem.rotateX(-0.32);
+
+    const surround = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.012, 5, 24), mats.alloy);
+    surround.position.copy(emblem.position);
+    surround.rotation.copy(emblem.rotation);
+    root.add(surround);
+    for (const side of [-1, 1]) {
+      const cheek = new THREE.Mesh(panel(0.18, 0.355, 0.082, 0.046), mats.enamel);
+      cheek.rotation.copy(emblem.rotation);
+      cheek.position.set(0.532, 1.244, side * 0.263);
+      root.add(cheek);
+      for (let i = -1; i <= 1; i++) {
+        const slot = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.026, 0.015), mats.darkSteel);
+        slot.position.set(0.578 - 0.018 * i, 1.26 + 0.053 * i, side * 0.264);
+        slot.rotation.copy(emblem.rotation);
+        slot.rotateZ(side * 0.19);
+        root.add(slot);
+      }
+      const conduit = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.36, 1.35, side * 0.31), new THREE.Vector3(-0.29, 1.61, side * 0.425),
+        new THREE.Vector3(0.05, 1.59, side * 0.485), new THREE.Vector3(0.14, 1.45, side * 0.48)
+      ]);
+      root.add(new THREE.Mesh(new THREE.TubeGeometry(conduit, 12, 0.028, 6), mats.ochre));
+      const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.103, 0.103, 0.081, 12), mats.alloy);
+      ear.rotation.x = Math.PI / 2;
+      ear.position.set(0.033, 1.708, side * 0.267);
+      root.add(ear);
+    }
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.109, 0.113, 0.094, 16), mats.darkSteel);
+    bezel.rotation.z = Math.PI / 2;
+    bezel.position.set(0.365, 1.68, 0);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 5, 20), mats.alloy);
+    rim.rotation.y = Math.PI / 2;
+    rim.position.set(0.416, 1.68, 0);
+    root.add(bezel, rim);
 
     // Armored Optical Sensor Turret Head (2x Crit Weakspot at y ~ 1.48..1.92)
     const headBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.1, 12), mats.darkSteel);
@@ -318,7 +365,7 @@ export function createEnemyMesh(
     visorBand.position.set(0.08, 1.73, 0);
     const eyeLens = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.07, 12), visorMat);
     eyeLens.rotation.z = Math.PI / 2;
-    eyeLens.position.set(0.36, 1.68, 0);
+    eyeLens.position.set(0.39, 1.68, 0);
 
     // Right Shoulder 3-Barrel Rotary Gatling Pod
     const gunMount = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.24), mats.darkSteel);
@@ -414,6 +461,16 @@ export function createEnemyMesh(
     gunBarrel.rotation.z = Math.PI / 2;
     gunBarrel.position.set(-0.46, -0.22, 0);
 
+    const opticRim = new THREE.Mesh(new THREE.TorusGeometry(0.151, 0.023, 6, 22), mats.alloy);
+    opticRim.rotation.y = Math.PI / 2;
+    opticRim.position.set(-0.633, -0.02, 0);
+    root.add(opticRim);
+    for (const s of [-1, 1]) {
+      const cover = new THREE.Mesh(panel(0.188, 0.45, 0.056, 0.046), mats.enamel);
+      cover.rotation.x = -Math.PI / 2;
+      cover.position.set(0.071, 0.18, s * 0.124);
+      root.add(cover);
+    }
     // 4 Shrouded Ducted-Fan Rotors
     const ductProfile = [
       [0.305, 0.071], [0.302, -0.055], [0.32, -0.073],
@@ -437,7 +494,16 @@ export function createEnemyMesh(
         prop.position.set(sx, 0.14, sz);
         rotors.push(prop);
 
-        root.add(arm, shroud, hub, prop);
+        const lip = new THREE.Mesh(new THREE.TorusGeometry(0.337, 0.015, 5, 20), mats.ochre);
+        lip.rotation.x = Math.PI / 2;
+        lip.position.set(sx, 0.054, sz);
+        for (const angle of [0.55, -0.55]) {
+          const brace = new THREE.Mesh(new THREE.BoxGeometry(0.631, 0.021, 0.027), mats.alloy);
+          brace.position.set(sx, 0.057, sz);
+          brace.rotation.y = angle;
+          root.add(brace);
+        }
+        root.add(arm, shroud, hub, prop, lip);
       }
     }
 
@@ -458,13 +524,52 @@ export function createEnemyMesh(
   // Armored Units (Bridge Warden & 4 Stage Bosses) with Detailed Blast Shutters
   // =========================================================================
   const coreMat = new THREE.MeshStandardMaterial({
-    color: "#6effd2",
-    emissive: "#28f0b4",
+    color: "#198366",
+    emissive: "#0df3a3",
     emissiveIntensity: 2.5,
     roughness: 0.15,
     metalness: 0.22
   });
   handle.coreMat = coreMat;
+
+  function installShutters(x: number, y: number, height: number) {
+    const left = shutterFace(mats, height, -1), right = shutterFace(mats, height, 1);
+    left.position.set(x, y, -0.5);
+    right.position.set(x, y, 0.5);
+    const frame = reactorHousing(mats, stageIndex, enemy.type === "warden");
+    frame.position.set(x + 0.18, y, 0);
+    root.add(left, right, frame);
+    handle.shutterLeft = left;
+    handle.shutterRight = right;
+    // Keep the luminous insert in front of the hull, behind the sliding rails.
+    const rotor = new THREE.Group();
+    rotor.position.set(x - 0.064, y, 0);
+    const radius = Math.min(0.55, height * 0.44);
+    const socket = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.178, 32), mats.darkSteel);
+    socket.rotation.z = Math.PI / 2;
+    const lens = stageIndex === 3
+      ? new THREE.OctahedronGeometry(radius * 0.74, enemy.type === "warden" ? 1 : 0)
+      : new THREE.SphereGeometry(radius * 0.71, 24, 12);
+    const glass = new THREE.Mesh(lens, coreMat);
+    glass.scale.x = 0.38;
+    glass.position.x = -0.093;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.8, 0.031, 6, 28), mats.alloy);
+    rim.rotation.y = Math.PI / 2;
+    rim.position.x = -0.107;
+    rotor.add(socket, glass, rim);
+    const segments = enemy.type === "warden" ? 6 : [10, 12, 3, 8][stageIndex];
+    for (let i = 0; i < segments; i++) {
+      const angle = i * 2 * Math.PI / segments;
+      const notch = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.048, segments === 3 ? 0.3 : 0.124), coreMat);
+      notch.rotation.x = angle;
+      notch.position.set(-0.1, Math.cos(angle) * radius * 0.92, Math.sin(angle) * radius * 0.92);
+      rotor.add(notch);
+    }
+    batchRigidParts(rotor);
+    rotor.visible = false;
+    root.add(rotor);
+    handle.coreMesh = rotor;
+  }
 
   // Stage 4 Mid-Boss: 浮桥涡翼巡卫 (Heavy Tilt-Rotor Escort Gunship)
   if (enemy.type === "warden") {
@@ -480,28 +585,8 @@ export function createEnemyMesh(
       root.add(barrel);
     }
 
-    // Gyroscopic Reactor Core
-    const coreGroup = new THREE.Group();
-    coreGroup.position.set(-0.88, 0, 0);
-    const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 1), coreMat);
-    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 20), mats.goldTrim);
-    coreRing.rotation.y = Math.PI / 2;
-    coreGroup.add(coreCrystal, coreRing);
-    root.add(coreGroup);
-    handle.coreMesh = coreGroup;
-
-    // Beveled Hazard Blast Shutters
-    const sLeft = new THREE.Group();
-    sLeft.position.set(-1.16, 0, -0.5);
-    sLeft.add(
-      new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.12, 1.02), hullMat),
-      new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.18, 0.98), mats.hazard)
-    );
-    const sRight = sLeft.clone();
-    sRight.position.set(-1.16, 0, 0.5);
-    root.add(hull, dorsalSpine, chinTurret, sLeft, sRight);
-    handle.shutterLeft = sLeft;
-    handle.shutterRight = sRight;
+    root.add(hull, dorsalSpine, chinTurret);
+    installShutters(-1.16, 0, 1.12);
 
     // Twin Heavy Turbofan Nacelles
     const glowMat = new THREE.MeshBasicMaterial({ color: "#7ef2ff" });
@@ -521,6 +606,12 @@ export function createEnemyMesh(
       fan.position.set(0, 0.35, side * 2.25);
       rotors.push(fan);
 
+      for (const y of [-0.2, 0.55]) {
+        const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.745, 0.052, 6, 24), mats.ochre);
+        cuff.rotation.x = Math.PI / 2;
+        cuff.position.set(0, y, side * 2.25);
+        root.add(cuff);
+      }
       root.add(wingPylon, cowling, thrusterGlow, fan);
     }
     return handle;
@@ -559,9 +650,9 @@ export function createEnemyMesh(
     }
 
     // Sloped Armored Casemate + Top Turret + Twin Autocannons + Rotating Radar
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.75, 3.2), hullMat);
+    const hull = new THREE.Mesh(panel(3.2, 1.75, 3.5, 0.29).rotateY(Math.PI / 2), hullMat);
     hull.position.set(0.1, 1.55, 0);
-    const upperTurret = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.68, 2.2), mats.darkSteel);
+    const upperTurret = new THREE.Mesh(panel(2.2, 0.68, 2.1, 0.19).rotateY(Math.PI / 2), mats.darkSteel);
     upperTurret.position.set(0.25, 2.68, 0);
     for (const cz of [-0.45, 0.45]) {
       const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 1.85, 10), mats.gunmetal);
@@ -582,19 +673,8 @@ export function createEnemyMesh(
       root.add(badge);
     }
 
-    // Recessed Ribbed Plasma Core + Heavy Interlocking Shutters
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 1.18, 16), coreMat);
-    core.rotation.x = Math.PI / 2;
-    core.position.set(-1.55, 1.45, 0);
-    handle.coreMesh = core;
-
-    const sLeft = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.32, 0.96), mats.darkSteel);
-    sLeft.position.set(-1.82, 1.45, -0.48);
-    const sRight = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.32, 0.96), mats.darkSteel);
-    sRight.position.set(-1.82, 1.45, 0.48);
-    root.add(hull, upperTurret, strobe, radarBar, core, sLeft, sRight);
-    handle.shutterLeft = sLeft;
-    handle.shutterRight = sRight;
+    root.add(hull, upperTurret, strobe, radarBar);
+    installShutters(-1.82, 1.45, 1.32);
     return handle;
   }
 
@@ -614,7 +694,7 @@ export function createEnemyMesh(
       }
     }
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.45, 3.4), mats.darkSteel);
+    const torso = new THREE.Mesh(panel(3.4, 2.45, 3, 0.35).rotateY(Math.PI / 2), mats.darkSteel);
     torso.position.set(0.1, 1.82, 0);
     const visorCrown = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.34, 2.4), visorMat);
     visorCrown.position.set(-0.65, 2.95, 0);
@@ -656,18 +736,8 @@ export function createEnemyMesh(
       else handle.clawRight = claw;
     }
 
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.28, 16), coreMat);
-    core.rotation.x = Math.PI / 2;
-    core.position.set(-1.42, 1.5, 0);
-    handle.coreMesh = core;
-
-    const sLeft = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.42, 0.96), hullMat);
-    sLeft.position.set(-1.72, 1.5, -0.48);
-    const sRight = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.42, 0.96), hullMat);
-    sRight.position.set(-1.72, 1.5, 0.48);
-    root.add(torso, visorCrown, core, sLeft, sRight);
-    handle.shutterLeft = sLeft;
-    handle.shutterRight = sRight;
+    root.add(torso, visorCrown);
+    installShutters(-1.72, 1.5, 1.42);
     return handle;
   }
 
@@ -675,11 +745,14 @@ export function createEnemyMesh(
   // Stage 3 Boss: 悬浮指挥机 (Heavy Stealth VTOL Command Gunship)
   // =========================================================================
   if (stageIndex === 2) {
-    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.45, 2.6), mats.darkSteel);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.5, 4), mats.gunmetal);
-    nose.rotation.z = Math.PI / 2;
-    nose.rotation.x = Math.PI / 4;
-    nose.position.set(-2.45, -0.05, 0);
+    const fuselage = new THREE.Mesh(panel(2.6, 1.45, 3.8, 0.41).rotateY(Math.PI / 2), mats.darkSteel);
+    // Split fairing leaves the central shutter travel unobstructed.
+    for (const side of [-1, 1]) {
+      const fairing = new THREE.Mesh(panel(0.49, 1.22, 0.62, 0.18), mats.alloy);
+      fairing.rotation.y = -Math.PI / 2;
+      fairing.position.set(-1.39, 0, side * 1.16);
+      root.add(fairing);
+    }
 
     // Stepped Tandem Armored Canopies
     const frontCanopy = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.44, 1.25), visorMat);
@@ -715,17 +788,8 @@ export function createEnemyMesh(
       root.add(wing, rocketPod, fanDuct, fanRotor, tailBoom, vFin);
     }
 
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.72, 18, 18), coreMat);
-    core.position.set(-1.52, -0.12, 0);
-    handle.coreMesh = core;
-
-    const sLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.22, 0.96), hullMat);
-    sLeft.position.set(-1.9, -0.12, -0.48);
-    const sRight = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.22, 0.96), hullMat);
-    sRight.position.set(-1.9, -0.12, 0.48);
-    root.add(fuselage, nose, frontCanopy, rearCanopy, core, sLeft, sRight);
-    handle.shutterLeft = sLeft;
-    handle.shutterRight = sRight;
+    root.add(fuselage, frontCanopy, rearCanopy);
+    installShutters(-1.9, -0.12, 1.22);
     return handle;
   }
 
@@ -768,27 +832,13 @@ export function createEnemyMesh(
     root.add(plinth, towerShaft, lowEmit, midEmit, upEmit, dish, spire, badge);
   }
 
-  const centerHub = new THREE.Mesh(new THREE.BoxGeometry(2.9, 3.35, 5.4), hullMat);
+  const centerHub = new THREE.Mesh(panel(5.4, 3.35, 2.9, 0.28).rotateY(Math.PI / 2), hullMat);
   centerHub.position.set(0.25, 1.68, 0);
   const skyGantry = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.65, 6.2), mats.gunmetal);
   skyGantry.position.set(0.2, 4.9, 0);
 
-  // Gyroscopic Ring + Diamond Ceasefire Core
-  const coreAssembly = new THREE.Group();
-  coreAssembly.position.set(-1.25, 1.5, 0);
-  const diamondCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.82, 1), coreMat);
-  const gyroRing = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.065, 8, 24), mats.goldTrim);
-  gyroRing.rotation.y = Math.PI / 2;
-  coreAssembly.add(diamondCore, gyroRing);
-  handle.coreMesh = coreAssembly;
-
-  const sLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.68, 1.12), mats.darkSteel);
-  sLeft.position.set(-1.56, 1.5, -0.56);
-  const sRight = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.68, 1.12), mats.darkSteel);
-  sRight.position.set(-1.56, 1.5, 0.56);
-  root.add(centerHub, skyGantry, coreAssembly, sLeft, sRight);
-  handle.shutterLeft = sLeft;
-  handle.shutterRight = sRight;
+  root.add(centerHub, skyGantry);
+  installShutters(-1.56, 1.5, 1.68);
 
   return handle;
 }
@@ -846,9 +896,9 @@ export function syncEnemyMesh(
     handle.shutterRight.position.z = 0.5 + openOffset;
   }
   if (handle.coreMesh && handle.coreMat) {
+    handle.coreMesh.visible = exposed;
     handle.coreMesh.rotation.x = timeSec * 2.4;
-    handle.coreMesh.rotation.y = timeSec * 1.8;
-    handle.coreMat.emissiveIntensity = exposed ? 2.9 + Math.sin(timeSec * 14) * 0.5 : 0.35;
+    handle.coreMat.emissiveIntensity = exposed ? 1.14 + Math.sin(timeSec * 14) * 0.25 : 0.35;
   }
   if (stageIndex === 1 && handle.clawLeft && handle.clawRight) {
     const reach = enemy.phase === "sweep" ? Math.sin(Math.min(1, enemy.clock / 1.42) * Math.PI) * 1.65 : 0;

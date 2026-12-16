@@ -983,7 +983,7 @@ export class HudController {
       this.ammoMagEl.classList.toggle("low", arsenal.magAmmo <= 8);
       this.ammoReserveEl.textContent = String(arsenal.reserveAmmo);
     } else if (arsenal.activeWeapon === "dagger") {
-      this.weaponTitleEl.textContent = "龙牙战术近战匕首 · [左键连斩 / 右键重刺]";
+      this.weaponTitleEl.textContent = "龙牙爪刀 · [左键连斩 / 右键重刺]";
       this.ammoMagEl.textContent = "∞";
       this.ammoMagEl.classList.remove("low");
       this.ammoReserveEl.textContent = "CQC";
@@ -1007,7 +1007,7 @@ export class HudController {
     this.slot1El.classList.toggle("active", arsenal.activeWeapon === "rifle");
     this.slot1El.textContent = `[${k1}] 突击步枪`;
     this.slot2El.classList.toggle("active", arsenal.activeWeapon === "dagger");
-    this.slot2El.textContent = `[${k2}] 战术匕首`;
+    this.slot2El.textContent = `[${k2}] 龙牙爪刀`;
     this.slot3El.classList.toggle("active", arsenal.activeWeapon === "special");
     this.slot3El.textContent =
       arsenal.specialKind && arsenal.specialAmmo > 0
@@ -1175,7 +1175,7 @@ export class HudController {
       this.knifeStateEl.textContent = `[${formatKeyCode(this.currentBindings.quickMelee)}] 就绪`;
     }
     this.slot1El.textContent = `[${formatKeyCode(this.currentBindings.slot1)}] 突击步枪`;
-    this.slot2El.textContent = `[${formatKeyCode(this.currentBindings.slot2)}] 战术匕首`;
+    this.slot2El.textContent = `[${formatKeyCode(this.currentBindings.slot2)}] 龙牙爪刀`;
   }
 
   private buildKeymapRows(handlers: OverlayActionHandlers): void {

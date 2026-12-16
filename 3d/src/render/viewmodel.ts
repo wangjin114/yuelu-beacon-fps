@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { ArsenalState, PlayerPhysicsState } from "../types.ts";
+import { operatorArm } from "./operator-arm.ts";
+import type { ArsenalState, PlayerPhysicsState, StageConfig } from "../types.ts";
+import { beaconClaw, clawCuff, clawHeel, clawPivot, clawTip, clawWrist } from "./beacon-claw.ts";
+import { operatorGlove } from "./operator-glove.ts";
 import { advanceRecoil } from "./weapon-motion.ts";
-import { finishEquipment } from "./equipment-shells.ts";
+import { finishEquipment, finishShield, finishFrame } from "./equipment-shells.ts";
 import type { MaterialLibrary } from "./materials.ts";
 
 interface ShellCasing {
@@ -60,8 +62,8 @@ function buildBladeRibbonGeometry(): THREE.BufferGeometry {
   const positions = new Float32Array(RIBBON_SLICES * 2 * 3);
   const colors = new Float32Array(RIBBON_SLICES * 2 * 3);
   const indices: number[] = [];
-  const innerCol = new THREE.Color("#18b8b2");
-  const outerCol = new THREE.Color("#ebffff");
+  const innerCol = new THREE.Color("#0755ce");
+  const outerCol = new THREE.Color("#60c7ff");
 
   for (let i = 0; i < RIBBON_SLICES; i++) {
     const fade = (1 - i / (RIBBON_SLICES - 1)) ** 1.55;
@@ -86,88 +88,28 @@ function buildBladeRibbonGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function buildWatertightTantoBlade(
-  spineMat: THREE.Material,
-  edgeMat: THREE.Material,
-  fullerMat: THREE.Material,
-  toothMat: THREE.Material
-): THREE.Group {
-  const blade = new THREE.Group();
-
-  // 1. Sculpted DLC gunmetal spine & ricasso (2D side profile in Z-Y plane extruded across X)
-  // Shape X maps to -Z (forward length from guard 0.064 to tip 0.348), Shape Y maps to Y (height)
-  const spineShape = new THREE.Shape([
-    new THREE.Vector2(0.062, -0.004),
-    new THREE.Vector2(0.265, -0.002),
-    new THREE.Vector2(0.332, 0.011), // angled clip-point swedge meeting tip
-    new THREE.Vector2(0.285, 0.022),
-    new THREE.Vector2(0.062, 0.023)
-  ]);
-  const spineGeo = new THREE.ExtrudeGeometry(spineShape, {
-    depth: 0.0064,
-    bevelEnabled: true,
-    bevelThickness: 0.0009,
-    bevelSize: 0.0008,
-    bevelSegments: 1
-  });
-  spineGeo.translate(0, 0, -0.0032);
-  // Rotate +90 deg around Y so Shape +X (length) points strictly down -Z!
-  spineGeo.rotateY(Math.PI / 2);
-  const spineMesh = new THREE.Mesh(spineGeo, spineMat);
-
-  // 2. Seamless hollow-ground cyan plasma cutting edge + chisel-tanto piercing point (zero Cone shear!)
-  const edgeShape = new THREE.Shape([
-    new THREE.Vector2(0.066, -0.019), // choil heel near guard
-    new THREE.Vector2(0.278, -0.017), // secondary tanto yokote corner
-    new THREE.Vector2(0.354, 0.012), // needle-sharp tanto point!
-    new THREE.Vector2(0.332, 0.011),
-    new THREE.Vector2(0.265, -0.002),
-    new THREE.Vector2(0.066, -0.004)
-  ]);
-  const edgeGeo = new THREE.ExtrudeGeometry(edgeShape, {
-    depth: 0.0028,
-    bevelEnabled: true,
-    bevelThickness: 0.0014,
-    bevelSize: 0.0012,
-    bevelSegments: 1
-  });
-  edgeGeo.translate(0, 0, -0.0014);
-  edgeGeo.rotateY(Math.PI / 2);
-  const edgeMesh = new THREE.Mesh(edgeGeo, edgeMat);
-
-  // 3. Recessed blood-fuller groove along both flats
-  const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.0082, 0.005, 0.165), fullerMat);
-  fuller.position.set(0, 0.009, -0.168);
-
-  // 4. Five precision angled sawback spine teeth (extruded prism, no distorted cone)
-  const toothShape = new THREE.Shape([
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.014, 0),
-    new THREE.Vector2(0.004, 0.0075)
-  ]);
-  const toothGeo = new THREE.ExtrudeGeometry(toothShape, { depth: 0.0048, bevelEnabled: false });
-  toothGeo.translate(0, 0, -0.0024);
-  toothGeo.rotateY(Math.PI / 2);
-  for (let ti = 0; ti < 5; ti++) {
-    const tooth = new THREE.Mesh(toothGeo, toothMat);
-    tooth.position.set(0, 0.0225, -0.095 - ti * 0.024);
-    blade.add(tooth);
-  }
-
-  blade.add(spineMesh, edgeMesh, fuller);
-  return blade;
-}
-
 export class ViewmodelController {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public adsBlend = 0;
 
+  private readonly keyLight = new THREE.DirectionalLight();
+  private readonly rimLight = new THREE.DirectionalLight();
+  private readonly fillLight = new THREE.HemisphereLight(0xcfe4f8, 0x3f3832);
   private readonly rig: THREE.Group;
   private readonly rifleGroup: THREE.Group;
   private readonly rifleMagGroup: THREE.Group;
   private readonly fallingMag: THREE.Group;
-  private readonly supportFingers = new THREE.Group();
+  private readonly supportFingers: THREE.Group;
+  private readonly supportGlove: THREE.Group;
+  private readonly guardGlove: THREE.Group;
+  private readonly guardFingers: THREE.Mesh;
+  private clawSprint = 0;
+  private readonly rightSleeve: THREE.Group;
+  private readonly tmpWristIdentity = new THREE.Quaternion();
+  private readonly armAxis = new THREE.Vector3(0.17, -0.12, 1).normalize();
+  private readonly elbowDirection = new THREE.Vector3();
+  private readonly gripGlove: THREE.Group;
   private readonly rifleBolt: THREE.Mesh;
   private readonly scatterGroup: THREE.Group;
   private readonly pulseGroup: THREE.Group;
@@ -219,15 +161,11 @@ export class ViewmodelController {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.02, 8);
 
-    // 3-point Call of Duty weapon showcase lighting rig
-    const keyLight = new THREE.DirectionalLight(0xffe9cc, 2.65);
-    keyLight.position.set(1.4, 2.6, 1.8);
-    const rimLight = new THREE.DirectionalLight(0xd4e3e9, 1.2);
-    rimLight.position.set(-1.8, 1.3, 0.9);
-    const bounceLight = new THREE.DirectionalLight(0xffb978, 0.85);
+    this.keyLight.position.set(1.4, 2.6, 1.8);
+    this.rimLight.position.set(-1.8, 1.1, -1.6);
+    const bounceLight = new THREE.DirectionalLight(0xffb978, 0.38);
     bounceLight.position.set(0.2, -1.6, 1.1);
-    const fillLight = new THREE.HemisphereLight(0xcfe4f8, 0x3f3832, 1.38);
-    this.scene.add(keyLight, rimLight, bounceLight, fillLight);
+    this.scene.add(this.keyLight, this.rimLight, bounceLight, this.fillLight);
 
     this.rig = new THREE.Group();
     this.scene.add(this.rig);
@@ -531,57 +469,11 @@ export class ViewmodelController {
     this.rig.add(this.rocketGroup);
 
     // =========================================================================
-    // 4B. Equippable Secondary Weapon: Custom Tactical Combat Dagger (Slot [2])
+    // 4B. The crescent and closed glove share the same local wrist frame.
     // =========================================================================
-    this.daggerGroup = new THREE.Group();
-    const dgGrip = new THREE.Mesh(
-      new RoundedBoxGeometry(0.026, 0.036, 0.132, 2, 0.007),
-      mats.polymer
-    );
-    dgGrip.position.set(0, 0, 0.01);
-    for (const gz of [-0.032, 0.008, 0.048]) {
-      const gripScale = new THREE.Mesh(
-        new RoundedBoxGeometry(0.0285, 0.022, 0.022, 1, 0.004),
-        mats.fdeTan
-      );
-      gripScale.position.set(0, -0.002, gz);
-      const pin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0032, 0.0032, 0.03, 8).rotateZ(Math.PI / 2),
-        mats.brass
-      );
-      pin.position.set(0, 0.002, gz);
-      this.daggerGroup.add(gripScale, pin);
-    }
-    const dgPommelRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.018, 0.0048, 8, 18),
-      mats.goldTrim
-    );
-    dgPommelRing.rotation.y = Math.PI / 2;
-    dgPommelRing.position.set(0, -0.002, 0.092);
-    const dgGuard = new THREE.Mesh(
-      new RoundedBoxGeometry(0.034, 0.078, 0.016, 1, 0.004),
-      mats.darkSteel
-    );
-    dgGuard.position.set(0, 0.003, -0.062);
-
-    const dgEdgeMat = new THREE.MeshStandardMaterial({
-      color: "#e6f8ff",
-      emissive: "#38e8d0",
-      emissiveIntensity: 0.44,
-      roughness: 0.12,
-      metalness: 0.86
-    });
-    const bladeAssembly = buildWatertightTantoBlade(
-      mats.gunmetal,
-      dgEdgeMat,
-      mats.darkSteel,
-      mats.steel
-    );
-
-    this.daggerGroup.add(dgGrip, dgPommelRing, dgGuard, bladeAssembly);
-    finishEquipment(this.rifleGroup, this.scatterGroup, this.pulseGroup, this.rocketGroup, this.daggerGroup, mats);
-    this.daggerGroup.position.set(0, 0, 0.022);
-    this.daggerGroup.visible = false;
+    this.daggerGroup = beaconClaw(mats);
+    this.daggerGroup.add(operatorGlove("claw", mats).root);
+    finishEquipment(this.rifleGroup, this.scatterGroup, this.pulseGroup, this.rocketGroup, mats);
 
     // Exact blade-edge swept ribbon (sampled directly from physical guard & tip trajectory!)
     this.bladeRibbonMesh = new THREE.Mesh(
@@ -600,7 +492,7 @@ export class ViewmodelController {
     this.rig.add(this.bladeRibbonMesh);
 
     this.pierceStreakMesh = new THREE.Mesh(
-      new THREE.ConeGeometry(0.038, 0.44, 10, 1, true).rotateX(Math.PI / 2),
+      new THREE.ConeGeometry(0.021, 0.21, 10, 1, true).rotateX(Math.PI / 2),
       new THREE.MeshBasicMaterial({
         color: "#a8fff2",
         transparent: true,
@@ -616,17 +508,28 @@ export class ViewmodelController {
     // =========================================================================
     // 5. Articulated Gloved Operator Forearms & Hands (Right Trigger + Left Support)
     // =========================================================================
-    this.rightHandGroup = this.buildOperatorArm(true);
+    this.rightHandGroup = new THREE.Group();
+    this.rightSleeve = operatorArm(true, mats);
+    this.gripGlove = operatorGlove("grip", mats).root;
+    this.rightHandGroup.add(this.rightSleeve, this.gripGlove);
     this.rightHandGroup.position.set(0.032, -0.088, -0.055);
     this.rightHandGroup.rotation.set(0.24, -0.08, -0.12);
 
     // Anchor dagger wrist pivot directly inside right gloved palm so hand & handle never detach
     this.daggerWristPivot = new THREE.Group();
-    this.daggerWristPivot.position.set(-0.004, -0.018, -0.054);
+    this.daggerWristPivot.position.copy(clawPivot);
+    this.daggerWristPivot.rotation.copy(clawWrist);
     this.daggerWristPivot.add(this.daggerGroup);
     this.rightHandGroup.add(this.daggerWristPivot);
 
-    this.leftHandGroup = this.buildOperatorArm(false);
+    this.leftHandGroup = operatorArm(false, mats);
+    const support = operatorGlove("support", mats);
+    this.supportFingers = support.fingers;
+    this.supportGlove = support.root;
+    const guard = operatorGlove("guard", mats);
+    this.guardGlove = guard.root;
+    this.guardFingers = guard.digitMesh;
+    this.leftHandGroup.add(this.supportGlove, this.guardGlove);
     this.leftHandGroup.position.set(-0.048, -0.042, -0.44);
     this.leftHandGroup.rotation.set(0.32, -0.46, -0.16);
     this.rig.add(this.rightHandGroup, this.leftHandGroup);
@@ -654,35 +557,14 @@ export class ViewmodelController {
     // =========================================================================
     // 7. Detailed Tanto Tactical Knife + Gloved Hand (V / E)
     // =========================================================================
+    // The quick action and the equipped pose share the same artwork and hand silhouette.
     this.knifeGroup = new THREE.Group();
-    const kHandle = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.034, 0.125), mats.fdeTan);
-    const kGuard = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.064, 0.014), mats.darkSteel);
-    kGuard.position.set(0, 0, -0.068);
-    const kPommel = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.004, 6, 12), mats.steel);
-    kPommel.rotation.y = Math.PI / 2;
-    kPommel.position.set(0, 0, 0.072);
-    const kBlade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.008, 0.038, 0.22),
-      new THREE.MeshStandardMaterial({
-        color: "#e2f4ff",
-        emissive: "#3ecfc2",
-        emissiveIntensity: 0.55,
-        roughness: 0.16,
-        metalness: 0.65
-      })
-    );
-    kBlade.position.set(0, 0.004, -0.18);
-    const kTip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.02, 0.065, 4),
-      kBlade.material
-    );
-    kTip.rotation.x = -Math.PI / 2;
-    kTip.rotation.z = Math.PI / 4;
-    kTip.scale.set(0.25, 1, 1);
-    kTip.position.set(0, 0.004, -0.315);
-    const kGlove = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.068, 0.095), mats.gloveLeather);
-    kGlove.position.set(0.01, -0.006, 0.01);
-    this.knifeGroup.add(kHandle, kGuard, kPommel, kBlade, kTip, kGlove);
+    const quickHand = new THREE.Group();
+    quickHand.add(this.rightSleeve.clone(), this.daggerWristPivot.clone());
+    quickHand.position.set(0, -0.026, 0);
+    quickHand.rotation.set(0.58, 0.25, -0.35);
+    this.daggerGroup.visible = false;
+    this.knifeGroup.add(quickHand);
     this.knifeGroup.visible = false;
     this.scene.add(this.knifeGroup);
 
@@ -734,95 +616,10 @@ export class ViewmodelController {
     csuPlate.position.set(0, -0.18, 0.035);
 
     this.shieldGroup.add(shTop, shBottom, shLeft, shRight, visorGlass, rimRing, csuPlate);
+    finishShield(this.shieldGroup, mats);
     this.shieldGroup.position.set(0, -0.9, -0.52);
     this.shieldGroup.visible = false;
     this.scene.add(this.shieldGroup);
-  }
-
-  private buildOperatorArm(isRight: boolean): THREE.Group {
-    const g = new THREE.Group();
-    const side = isRight ? 1 : -1;
-    const { sleeveFabric, gloveLeather, fdeTan, polymer, gunmetal } = this.mats;
-    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    function piece(material: THREE.Material, geometry: THREE.BufferGeometry) {
-      const batch = batches.get(material);
-      if (batch) batch.push(geometry);
-      else batches.set(material, [geometry]);
-    }
-    function pad(x: number, y: number, z: number, rx: number, ry: number, rz: number) {
-      return new THREE.SphereGeometry(1, 10, 6).scale(rx, ry, rz).translate(x, y, z);
-    }
-
-    // Vary the sleeve profile along the arm so compressed folds catch the light at the cuff.
-    const profile = [
-      [0.027, 0.002], [0.034, 0.014], [0.031, 0.022], [0.038, 0.034],
-      [0.035, 0.047], [0.044, 0.062], [0.039, 0.073], [0.046, 0.092],
-      [0.043, 0.113], [0.049, 0.148], [0.051, 0.21], [0.055, 0.29]
-    ];
-    const sleeve = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), 16);
-    sleeve.rotateX(Math.PI / 2).scale(1, 0.83, 1);
-    const positions = sleeve.getAttribute("position");
-    for (let i = 0; i < positions.count; i++) {
-      const z = positions.getZ(i);
-      const x = positions.getX(i);
-      const y = positions.getY(i);
-      positions.setXYZ(i, x + side * z * 0.17, y - 0.015 - z * 0.12, z + x * 0.24);
-    }
-    sleeve.computeVertexNormals();
-    piece(sleeveFabric, sleeve);
-    piece(gloveLeather, new THREE.CylinderGeometry(0.034, 0.032, 0.023, 20)
-      .rotateX(Math.PI / 2).scale(1, 0.85, 1).translate(0, -0.015, 0.004));
-
-    piece(gloveLeather, pad(0, -0.012, -0.038, 0.029, 0.027, 0.055));
-    piece(fdeTan, pad(side * 0.015, -0.005, -0.039, 0.018, 0.024, 0.043));
-    const fingerPieces: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 4; i++) {
-      const z = -0.078 + i * 0.015;
-      const reach = 0.035 - i * 0.002;
-      const curl = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.019, -0.016, z),
-        new THREE.Vector3(side * 0.007, -0.032, z - 0.003),
-        new THREE.Vector3(-side * 0.017, -0.035, z - 0.003),
-        new THREE.Vector3(-side * reach, -0.021, z)
-      ]);
-      fingerPieces.push(new THREE.TubeGeometry(curl, 6, 0.008, 7, false),
-        pad(-side * reach, -0.021, z, 0.008, 0.008, 0.008));
-      piece(polymer, pad(side * 0.024, -0.008, z + 0.002, 0.01, 0.012, 0.0068));
-    }
-    if (isRight) {
-      fingerPieces.forEach(geo => piece(gloveLeather, geo));
-    } else {
-      this.supportFingers.position.set(-0.019, -0.016, 0);
-      const knuckles = mergeGeometries(fingerPieces)!.translate(0.019, 0.016, 0);
-      this.supportFingers.add(new THREE.Mesh(knuckles, gloveLeather));
-      g.add(this.supportFingers);
-    }
-    piece(gloveLeather, pad(-side * 0.013, 0.009, -0.049, 0.013, 0.013, 0.034)
-      .rotateZ(-side * 0.34));
-
-    // The watch sits on the fabric. A dark inset and luminous hands keep the face readable in motion.
-    if (!isRight) {
-      piece(polymer, new THREE.CylinderGeometry(0.038, 0.036, 0.021, 20)
-        .rotateX(Math.PI / 2).scale(1, 0.87, 1).translate(-0.005, -0.018, 0.037));
-      const dial = (geometry: THREE.BufferGeometry) =>
-        geometry.rotateX(0.41).rotateZ(0.22).translate(-0.012, 0.016, 0.038);
-      piece(gunmetal, dial(new THREE.CylinderGeometry(0.018, 0.019, 0.009, 24)));
-      piece(polymer, dial(new THREE.CylinderGeometry(0.0145, 0.0145, 0.002, 24).translate(0, 0.005, 0)));
-      const lume = new THREE.MeshBasicMaterial({ color: "#9bddc9" });
-      for (const angle of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
-        piece(lume, dial(new THREE.BoxGeometry(0.0012, 0.0006, 0.003)
-          .translate(0, 0.0063, 0.0108).rotateY(angle)));
-      }
-      piece(lume, dial(new THREE.BoxGeometry(0.0014, 0.0007, 0.010)
-        .translate(0, 0.0065, 0.004).rotateY(0.64)));
-      piece(lume, dial(new THREE.BoxGeometry(0.0017, 0.0007, 0.007)
-        .translate(0, 0.0066, 0.0025).rotateY(-1.2)));
-    }
-
-    for (const [material, geometries] of batches) {
-      g.add(new THREE.Mesh(mergeGeometries(geometries)!, material));
-    }
-    return g;
   }
 
   private buildHoloSight(
@@ -850,7 +647,7 @@ export class ViewmodelController {
     }).translate(0, 0, -0.025), this.mats.gunmetal);
     const rim = new THREE.Mesh(new THREE.ExtrudeGeometry(outline, {
       depth: 0.0015, bevelEnabled: true, bevelSize: 0.00055, bevelThickness: 0.0008, bevelSegments: 2
-    }), this.mats.fdeTan);
+    }), this.mats.enamel);
     rim.position.z = 0.0268;
     g.add(rim);
     const base = new THREE.Mesh(new RoundedBoxGeometry(width - 0.005, 0.009, 0.058, 2, 0.002), this.mats.darkSteel);
@@ -907,8 +704,22 @@ export class ViewmodelController {
       g.add(tick);
     }
 
+    finishFrame(g, this.mats, width, height);
     g.add(housing, base, lens, ring, dot);
     return g;
+  }
+
+  public setStageLighting(theme: StageConfig["theme"]): void {
+    const night = theme === "factory" || theme === "ridge";
+    this.scene.environment = night ? this.mats.twilight : this.mats.daylight;
+    this.scene.environmentIntensity = night ? 0.56 : 0.47;
+    this.scene.environmentRotation.y = 0.44;
+    this.keyLight.color.set(theme === "factory" ? "#acd9fc" : theme === "ridge" ? "#92baff" :
+      theme === "river" ? "#f5efde" : "#ffdfac");
+    this.keyLight.intensity = night ? 1.46 : 2.24;
+    this.rimLight.color.set(theme === "factory" ? "#ffad57" : "#a5e5ff");
+    this.rimLight.intensity = night ? 2.18 : 1.54;
+    this.fillLight.intensity = night ? 0.65 : 1.08;
   }
 
   public resize(width: number, height: number): void {
@@ -1013,10 +824,6 @@ export class ViewmodelController {
 
     if (heavy) {
       // Right-Click Heavy Viper Lunge:
-      // 1. Chamber coil & level blade dead-horizontal (0.00..0.19)
-      // 2. Explosive centerline viper pierce into crosshair (0.17..0.33)
-      // 3. Impact bite + 72-deg axial armor wrench (0.33..0.56)
-      // 4. Crisp extraction snap & smooth settle to upright guard (0.55..1.00)
       const uCoil = ease(p, 0.0, 0.18);
       const uThrust = ease(p, 0.16, 0.32);
       const uWrench = Math.sin(ease(p, 0.31, 0.58) * Math.PI);
@@ -1025,18 +832,18 @@ export class ViewmodelController {
       const env = 1 - uSettle;
 
       const lungeSnap = uThrust * (1 - uExtract * 0.55);
-      out.px = lerp(0.08 * uCoil, -0.145, uThrust) * env;
+      out.px = lerp(0.049 * uCoil, -0.145, uThrust) * env;
       out.py = lerp(0.062 * uCoil, 0.098, uThrust) * env - 0.024 * uExtract * env;
-      out.pz = (0.115 * uCoil * (1 - uThrust) - 0.275 * lungeSnap + 0.032 * uWrench) * env;
+      out.pz = (0.066 * uCoil * (1 - uThrust) - 0.275 * lungeSnap + 0.032 * uWrench) * env;
 
       out.rx = lerp(-0.16 * uCoil, 0.12, uThrust) * env;
       out.ry = lerp(-0.18 * uCoil, 0.08, uThrust) * env;
       out.rz = lerp(-0.14 * uCoil, 0.18, uThrust) * env + 0.22 * uWrench;
 
-      // Pitch wrist down from guard (+0.74) into dead-horizontal viper line (-0.24) + axial wrench
-      out.wx = lerp(-0.72 * uCoil, -0.98, uThrust) * env;
+      // Roll the wrist during the forward reach.
+      out.wx = lerp(0.12 * uCoil, 0.26, uThrust) * env;
       out.wy = lerp(-0.24 * uCoil, -0.34, uThrust) * env;
-      out.wz = (0.12 * uCoil * (1 - uThrust) + 1.32 * uWrench) * env;
+      out.wz = (0.12 * uCoil * (1 - uThrust) + 0.38 * uWrench) * env;
 
       // Left tactical check-hand sights forward in coil, then snaps back-left in counter-torque!
       const checkLead = uCoil * (1 - uThrust);
@@ -1058,46 +865,44 @@ export class ViewmodelController {
     const env = 1 - uRecover;
 
     const arcBow = Math.sin(uSlash * Math.PI);
-    const leftSlashLag = ease(p, 0.15, 0.42) * (1 - ease(p, 0.5, 1.0));
+    const leftSlashLag = ease(p, 0.08, 0.29) * (1 - ease(p, 0.5, 1.0));
 
     if (dir > 0) {
       // FOREHAND DIAGONAL CLEAVE (High-Right chamber -> wide 108-deg diagonal cleave -> Low-Left finish)
-      out.px = (lerp(0.115 * uWind, -0.385, uSlash) - 0.032 * uOvershoot) * env;
-      out.py = (lerp(0.125 * uWind, -0.095, uSlash) + 0.042 * arcBow - 0.02 * uOvershoot) * env;
+      out.px = (lerp(0.075 * uWind, -0.303, uSlash) - 0.032 * uOvershoot) * env;
+      out.py = (lerp(0.105 * uWind, 0.016, uSlash) + 0.042 * arcBow - 0.02 * uOvershoot) * env;
       out.pz = (lerp(0.055 * uWind, -0.035, uSlash) - 0.145 * arcBow) * env;
 
       out.rx = lerp(0.18 * uWind, -0.22, uSlash) * env;
-      out.ry = (lerp(-0.38 * uWind, 0.86, uSlash) + 0.09 * uOvershoot) * env;
-      out.rz = lerp(-0.24 * uWind, 0.52, uSlash) * env;
+      out.ry = (lerp(-0.32 * uWind, 0.49, uSlash) + 0.09 * uOvershoot) * env;
+      out.rz = lerp(-0.24 * uWind, 0.22, uSlash) * env;
 
-      // Pitch blade forward (-wx) & whip tip across wy (-0.48 -> +0.92) with pronated edge (+wz)!
-      out.wx = (lerp(-0.08 * uWind, -0.68, uSlash) - 0.08 * uOvershoot) * env;
-      out.wy = (lerp(-0.48 * uWind, 0.92, uSlash) + 0.1 * uOvershoot) * env;
-      out.wz = lerp(0.95 * uWind, 1.18, uSlash) * env;
+      out.wx = (lerp(0.08 * uWind, 0.26, uSlash) - 0.08 * uOvershoot) * env;
+      out.wy = (lerp(0.22 * uWind, -0.24, uSlash) + 0.1 * uOvershoot) * env;
+      out.wz = lerp(-0.18 * uWind, 0.31, uSlash) * env;
 
       out.lpx = 0.024 * uWind * (1 - uSlash) - 0.095 * leftSlashLag;
-      out.lpy = 0.02 * uWind * (1 - uSlash) - 0.072 * leftSlashLag;
+      out.lpy = 0.02 * uWind * (1 - uSlash) - 0.095 * leftSlashLag;
       out.lpz = -0.02 * uWind * (1 - uSlash) + 0.065 * leftSlashLag;
       out.lrx = -0.15 * leftSlashLag;
       out.lry = -0.26 * leftSlashLag;
       out.lrz = 0.22 * leftSlashLag;
     } else {
       // BACKHAND REVERSE RIP (Low-Left cross-body chamber -> supinated 105-deg upward rip -> High-Right finish)
-      out.px = (lerp(-0.345 * uWind, 0.145, uSlash) + 0.028 * uOvershoot) * env;
-      out.py = (lerp(-0.075 * uWind, 0.125, uSlash) + 0.038 * arcBow + 0.02 * uOvershoot) * env;
+      out.px = (lerp(-0.268 * uWind, 0.097, uSlash) + 0.028 * uOvershoot) * env;
+      out.py = (lerp(0.052 * uWind, 0.105, uSlash) + 0.038 * arcBow + 0.02 * uOvershoot) * env;
       out.pz = (lerp(-0.025 * uWind, -0.025, uSlash) - 0.155 * arcBow) * env;
 
       out.rx = lerp(-0.16 * uWind, 0.22, uSlash) * env;
-      out.ry = (lerp(0.76 * uWind, -0.54, uSlash) - 0.08 * uOvershoot) * env;
-      out.rz = lerp(0.42 * uWind, -0.44, uSlash) * env;
+      out.ry = (lerp(0.48 * uWind, -0.32, uSlash) - 0.08 * uOvershoot) * env;
+      out.rz = lerp(0.20 * uWind, -0.31, uSlash) * env;
 
-      // Lay blade horizontally across chest (wx -0.64, wy +0.88) & whip outward to wy -0.68 with supinated edge!
-      out.wx = (lerp(-0.64 * uWind, -0.28, uSlash) + 0.05 * uOvershoot) * env;
-      out.wy = (lerp(0.88 * uWind, -0.68, uSlash) - 0.09 * uOvershoot) * env;
-      out.wz = lerp(-1.82 * uWind, -1.96, uSlash) * env;
+      out.wx = (lerp(0.22 * uWind, -0.09, uSlash) + 0.05 * uOvershoot) * env;
+      out.wy = (lerp(-0.18 * uWind, 0.35, uSlash) - 0.09 * uOvershoot) * env;
+      out.wz = lerp(0.16 * uWind, -0.24, uSlash) * env;
 
-      out.lpx = -0.065 * uWind * (1 - uSlash) + 0.058 * leftSlashLag;
-      out.lpy = -0.048 * uWind * (1 - uSlash) + 0.048 * leftSlashLag;
+      out.lpx = -0.12 * uWind * (1 - uSlash) + 0.02 * leftSlashLag;
+      out.lpy = -0.10 * uWind * (1 - uSlash) + 0.028 * leftSlashLag;
       out.lpz = 0.038 * uWind * (1 - uSlash) - 0.048 * leftSlashLag;
       out.lrx = 0.18 * leftSlashLag;
       out.lry = 0.26 * leftSlashLag;
@@ -1126,14 +931,13 @@ export class ViewmodelController {
       baseArmPos.z + pose.pz
     );
 
-    this.tmpWristEuler.set(0.74 + pose.wx, 0.32 + pose.wy, 0.26 + pose.wz);
+    this.tmpWristEuler.set(clawWrist.x + pose.wx, clawWrist.y + pose.wy, clawWrist.z + pose.wz);
     this.tmpWristMat.makeRotationFromEuler(this.tmpWristEuler);
-    this.tmpWristMat.setPosition(-0.004, -0.018, -0.054);
+    this.tmpWristMat.setPosition(clawPivot);
     this.tmpArmMat.multiply(this.tmpWristMat);
 
-    // Guard cutting heel (0, -0.016, -0.055) & Tanto tip (0, 0.012, -0.332) including daggerGroup z=+0.022 offset
-    outGuard.set(0, -0.016, -0.052).applyMatrix4(this.tmpArmMat);
-    outTip.set(0, 0.012, -0.332).applyMatrix4(this.tmpArmMat);
+    outGuard.copy(clawHeel).applyMatrix4(this.tmpArmMat);
+    outTip.copy(clawTip).applyMatrix4(this.tmpArmMat);
   }
 
   public update(
@@ -1190,6 +994,11 @@ export class ViewmodelController {
     this.pulseGroup.visible = arsenal.activeWeapon === "special" && arsenal.specialKind === "pulse";
     this.rocketGroup.visible = arsenal.activeWeapon === "rocket";
     this.daggerGroup.visible = isDagger;
+    this.gripGlove.visible = !isDagger;
+    this.guardGlove.visible = isDagger;
+    this.supportGlove.visible = !isDagger;
+    // Quick melee has its own complete arm. Hide the stowed equipment as well.
+    this.rig.visible = arsenal.meleeAnim <= 0;
 
     // Decay weapon look sway
     this.swayX += (0 - this.swayX) * Math.min(1, dt * 11);
@@ -1235,19 +1044,19 @@ export class ViewmodelController {
     let rotY = (1 - this.adsBlend) * (isDagger ? 0 : 0.03) + this.springRot.y;
     let rotZ = this.swayX * -1.45 * hipWeight + this.springRot.z - this.equipPos * 0.18;
 
-    // Tactical Sprint high-ready / nimble CQC rush pose
-    if (physics.sprinting && arsenal.reloadTimer <= 0 && arsenal.daggerTimer <= 0) {
-      if (isDagger) {
-        posY -= 0.012;
-        rotX += 0.08;
-        rotZ -= 0.08;
-      } else {
-        posX -= 0.06;
-        posY -= 0.035;
-        rotX -= 0.18;
-        rotY += 0.48;
-        rotZ -= 0.24;
-      }
+    // Ease the two arms into and out of the sprint independently of head bob.
+    const sprint = physics.sprinting && arsenal.reloadTimer <= 0 && arsenal.daggerTimer <= 0;
+    this.clawSprint = THREE.MathUtils.damp(this.clawSprint, isDagger && sprint ? 1 : 0, 15, dt);
+    if (isDagger) {
+      posY -= 0.012 * this.clawSprint;
+      rotX += 0.08 * this.clawSprint;
+      rotZ -= 0.08 * this.clawSprint;
+    } else if (sprint) {
+      posX -= 0.06;
+      posY -= 0.035;
+      rotX -= 0.18;
+      rotY += 0.48;
+      rotZ -= 0.24;
     }
 
     // Tactical Slide cant
@@ -1261,7 +1070,7 @@ export class ViewmodelController {
     this.rightHandGroup.rotation.set(0.24, -0.08, -0.12);
     this.leftHandGroup.position.set(-0.048, -0.042, -0.44);
     this.leftHandGroup.rotation.set(0.32, -0.46, -0.16);
-    this.daggerWristPivot.rotation.set(0.74, 0.32, 0.26);
+    this.daggerWristPivot.rotation.copy(clawWrist);
 
     // Solve dagger impact rebound spring & combo-chain residual decay
     const stepDt = Math.min(dt, 0.033);
@@ -1284,17 +1093,21 @@ export class ViewmodelController {
     this.bladeRibbonMesh.visible = false;
     this.pierceStreakMesh.visible = false;
     if (isDagger) {
-      // Sleek 45-deg CQC guard framed cleanly above the bottom-right HUD box
-      const sprintingCqc = physics.sprinting && arsenal.daggerTimer <= 0;
+      const stride = physics.bobAmount * Math.sin(physics.bobPhase);
+      const run = this.clawSprint;
+      const breath = Math.sin(2.3 * timeSec);
+      const flex = this.guardFingers.morphTargetInfluences!;
+      const curl = 0.21 + 0.09 * breath + 0.56 * run + 0.095 * stride;
+      flex[0] = THREE.MathUtils.damp(flex[0], curl, 11, dt);
       const baseArmPos = {
-        x: 0.195 + (sprintingCqc ? -0.03 : 0),
-        y: -0.148 + (sprintingCqc ? 0.02 : 0),
-        z: -0.355
+        x: 0.235 - 0.03 * run,
+        y: -0.082 + 0.02 * run + 0.004 * stride,
+        z: -0.351 + 0.014 * stride
       };
       const baseArmRot = {
-        x: 0.26 + (sprintingCqc ? 0.14 : 0),
-        y: 0.28 + (sprintingCqc ? 0.2 : 0),
-        z: -0.34 - (sprintingCqc ? 0.2 : 0)
+        x: 0.26 + 0.14 * run + 0.013 * breath,
+        y: 0.28 + 0.2 * run + 0.022 * stride,
+        z: -0.34 - 0.2 * run - 0.028 * stride
       };
 
       let targetPose = zeroDaggerPose();
@@ -1308,9 +1121,10 @@ export class ViewmodelController {
           const streakAlpha = ease(p, 0.16, 0.23) * (1 - ease(p, 0.29, 0.42));
           if (streakAlpha > 0.02) {
             this.pierceStreakMesh.visible = true;
-            this.pierceStreakMesh.position.set(0.015, -0.03, -0.56 - ease(p, 0.16, 0.33) * 0.18);
-            this.pierceStreakMesh.rotation.set(0.02, 0.03, p * 9);
-            (this.pierceStreakMesh.material as THREE.MeshBasicMaterial).opacity = streakAlpha * 0.48;
+            this.sampleDaggerBladeEdgeInRig(targetPose, baseArmPos, baseArmRot, this.tmpVecA, this.tmpVecB);
+            this.pierceStreakMesh.position.copy(this.tmpVecB);
+            this.pierceStreakMesh.rotation.set(0, 0, p * 9);
+            (this.pierceStreakMesh.material as THREE.MeshBasicMaterial).opacity = streakAlpha * 0.22;
           }
         } else {
           // Exact 3D swept blade-edge ribbon sampled directly along [p, p - 0.105]
@@ -1339,7 +1153,7 @@ export class ViewmodelController {
             }
             attr.needsUpdate = true;
             this.bladeRibbonMesh.visible = true;
-            (this.bladeRibbonMesh.material as THREE.MeshBasicMaterial).opacity = ribbonAlpha * 0.72;
+            (this.bladeRibbonMesh.material as THREE.MeshBasicMaterial).opacity = ribbonAlpha * 0.36;
           }
         }
       }
@@ -1361,36 +1175,49 @@ export class ViewmodelController {
         baseArmRot.z + dp.rz
       );
       this.daggerWristPivot.rotation.set(
-        0.74 + dp.wx + reb * 0.36,
-        0.32 + dp.wy,
-        0.26 + dp.wz
+        clawWrist.x + dp.wx + reb * 0.36,
+        clawWrist.y + dp.wy,
+        clawWrist.z + dp.wz
       );
 
       this.leftHandGroup.position.set(
-        -0.185 + (sprintingCqc ? 0.025 : 0) + dp.lpx,
-        -0.185 + (sprintingCqc ? 0.03 : 0) + dp.lpy,
-        -0.37 + dp.lpz
+        -0.198 + 0.025 * run + dp.lpx,
+        -0.144 + 0.03 * run + dp.lpy - 0.008 * stride,
+        -0.356 + dp.lpz - (0.018 + 0.021 * run) * stride
       );
       this.leftHandGroup.rotation.set(
-        0.46 + (sprintingCqc ? 0.18 : 0) + dp.lrx,
-        -0.56 + dp.lry,
-        0.24 + dp.lrz
+        0.42 + 0.18 * run + dp.lrx - 0.022 * breath,
+        -0.68 + dp.lry - 0.038 * stride,
+        -0.4 + dp.lrz + 0.055 * stride
       );
     }
 
-    // [T] Weapon Inspect Flourish (spins dagger around palm grip pivot!)
+    let inspectLift = 0;
+    this.rightSleeve.position.set(0, -0.015, 0);
+    if (isDagger) {
+      this.rightSleeve.position.copy(clawCuff).applyQuaternion(this.daggerWristPivot.quaternion).add(clawPivot);
+    }
+
+    // Roll the whole hand for inspection so the artwork never spins through the fingers.
     if (arsenal.inspectTimer > 0 && arsenal.reloadTimer <= 0 && arsenal.daggerTimer <= 0) {
       const ip = 1 - arsenal.inspectTimer / 1.35;
       const ease = THREE.MathUtils.smoothstep;
       const showLeft = ease(ip, 0, 0.24) * (1 - ease(ip, 0.48, 0.66));
       const showRight = ease(ip, 0.5, 0.7) * (1 - ease(ip, 0.84, 1));
       if (isDagger) {
-        const spin = ease(ip, 0.08, 0.62) * Math.PI * 2;
-        this.rightHandGroup.position.x -= 0.065 * (showLeft + showRight);
-        this.rightHandGroup.position.y += 0.055 * (showLeft + showRight);
-        this.rightHandGroup.rotation.y += 0.42 * showLeft - 0.48 * showRight;
-        this.daggerWristPivot.rotation.x += spin;
-        this.leftHandGroup.position.y -= 0.045 * (showLeft + showRight);
+        // The lift reaches its peak just before the wrist rolls. Both
+        // ends have zero velocity so the return blends into breathing.
+        inspectLift = ease(ip, 0, 0.34) * (1 - ease(ip, 0.71, 1));
+        const roll = Math.sin((ip * 2.15 - 0.29) * Math.PI) * inspectLift;
+        const close = Math.sin(Math.PI * ip) ** 2;
+        this.rightHandGroup.position.x -= 0.085 * inspectLift + 0.024 * roll;
+        this.rightHandGroup.position.y += 0.087 * inspectLift - 0.009 * roll;
+        this.rightHandGroup.position.z += 0.063 * close;
+        this.rightHandGroup.rotation.x += 0.12 * roll;
+        this.rightHandGroup.rotation.y += 0.38 * roll - 0.1 * inspectLift;
+        this.rightHandGroup.rotation.z += 0.35 * roll - 0.23 * inspectLift;
+        this.leftHandGroup.position.y -= 0.037 * inspectLift;
+        this.leftHandGroup.rotation.z += 0.14 * close;
       } else {
         posX -= 0.085 * showLeft + 0.035 * showRight;
         posY += 0.065 * (showLeft + showRight);
@@ -1459,12 +1286,25 @@ export class ViewmodelController {
     }
 
     // Lower gun slightly when knife or shield is active
-    if (arsenal.meleeAnim > 0 || arsenal.shieldTimer > 0) {
-      posY -= 0.18;
-    }
+    if (arsenal.shieldTimer > 0) posY -= 0.18;
 
     this.rig.position.set(posX, posY, posZ);
     this.rig.rotation.set(rotX, rotY, rotZ);
+
+    // Anchor the sleeve to the displaced wrist. The elbow stays below the
+    // frame during long reaches instead of showing the open end of the mesh.
+    const reachWeight = isDagger ? THREE.MathUtils.smoothstep(
+      this.rightHandGroup.position.z * -1, 0.36, 0.54) + 0.59 * inspectLift : 0;
+    if (reachWeight > 0) {
+      this.rightHandGroup.updateWorldMatrix(true, false);
+      const elbow = this.rightHandGroup.worldToLocal(this.elbowDirection.set(0.285, -0.41, -0.04));
+      elbow.sub(this.rightSleeve.position).normalize();
+      this.rightSleeve.quaternion.setFromUnitVectors(this.armAxis, elbow);
+      this.rightSleeve.quaternion.slerp(this.tmpWristIdentity, 1 - reachWeight);
+    } else {
+      this.rightSleeve.quaternion.identity();
+    }
+    this.rightSleeve.position.add(this.elbowDirection.set(0, 0.015, 0).applyQuaternion(this.rightSleeve.quaternion));
 
     // Muzzle flash
     this.flashTimer = Math.max(0, this.flashTimer - dt);
@@ -1479,14 +1319,15 @@ export class ViewmodelController {
       const uCut = ease(t, 0.12, 0.44);
       const env = 1 - ease(t, 0.55, 1);
       const arcOut = Math.sin(uCut * Math.PI);
-      const kx = THREE.MathUtils.lerp(0.32 * uWind, -0.34, uCut) * env;
-      const ky = -0.18 + (THREE.MathUtils.lerp(0.14 * uWind, -0.08, uCut) + 0.05 * arcOut) * env;
-      const kz = -0.28 - 0.19 * arcOut * env;
+      const kx = THREE.MathUtils.lerp(0.224 * uWind, -0.135, uCut) * env;
+      const ky = -0.126 + (THREE.MathUtils.lerp(0.103 * uWind, 0.083, uCut) + 0.052 * arcOut) * env
+        - 0.13 * ease(t, 0.77, 1);
+      const kz = -0.345 - 0.132 * arcOut * env;
       this.knifeGroup.position.set(kx, ky, kz);
       this.knifeGroup.rotation.set(
-        -0.25 * arcOut,
-        THREE.MathUtils.lerp(-0.55 * uWind, 0.95, uCut) * env,
-        THREE.MathUtils.lerp(0.95 * uWind, 1.22, uCut) * env
+        -0.16 * arcOut,
+        THREE.MathUtils.lerp(-0.27 * uWind, 0.43, uCut) * env,
+        THREE.MathUtils.lerp(0.12 * uWind, 0.27, uCut) * env
       );
     } else {
       this.knifeGroup.visible = false;

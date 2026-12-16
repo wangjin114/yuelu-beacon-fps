@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { dressStage } from "./stage-detail.ts";
+import { relayStation, ventilationBay } from "./machinery.ts";
 import type { StageConfig } from "../types.ts";
 import type { MaterialLibrary } from "./materials.ts";
 
@@ -6,6 +8,7 @@ export interface StageLandmarkHandles {
   group: THREE.Group;
   exitPulseRing: THREE.Mesh | null;
   spotlightCones: THREE.Mesh[];
+  fans: THREE.Object3D[];
   waterMesh: THREE.Mesh | null;
 }
 
@@ -62,9 +65,17 @@ function batchScenery(group: THREE.Group, repeated: Set<THREE.BufferGeometry>): 
   group.updateMatrixWorld(true);
   const batches = new Map<string, THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]>();
   group.traverse(node => {
-    if (!(node instanceof THREE.Mesh) || !repeated.has(node.geometry)) return;
+    if (!(node instanceof THREE.Mesh) || Array.isArray(node.material)) return;
+    const geometry = node.geometry;
+    // Plain static primitives on the stage root can share a draw even when their
+    // builders allocated separate geometries. Never absorb animated or custom UV parts.
+    const plain = node.parent === group && !node.receiveShadow && !node.castShadow &&
+      !node.children.length && !node.material.transparent && !repeated.has(geometry) &&
+      (geometry instanceof THREE.BoxGeometry || geometry instanceof THREE.CylinderGeometry);
+    if (!plain && !repeated.has(geometry)) return;
     const segment = Math.floor(node.matrixWorld.elements[12] / 55);
-    const key = node.geometry.uuid + node.material.uuid + segment;
+    const shape = plain ? geometry.type + JSON.stringify(geometry.parameters) : geometry.uuid;
+    const key = shape + node.material.uuid + segment;
     const list = batches.get(key);
     if (list) list.push(node);
     else batches.set(key, [node]);
@@ -147,6 +158,7 @@ export function buildStageLandmarks(
 ): StageLandmarkHandles {
   const group = new THREE.Group();
   const spotlightCones: THREE.Mesh[] = [];
+  const fans: THREE.Object3D[] = [];
   let exitPulseRing: THREE.Mesh | null;
   exitPulseRing = null;
   let waterMesh: THREE.Mesh | null = null;
@@ -158,6 +170,26 @@ export function buildStageLandmarks(
     group.add(buildHills(stage, mats.ground));
     const foliage = crossedFoliage();
     repeated.add(foliage);
+    for (const side of [-1, 1]) {
+      // Understory sits below the tree line, clear of the two roadside landmarks.
+      for (let i = 0; i < (stage.endX + 30) / 2.2; i++) {
+        const x = i * 2.2 - 10;
+        if (side < 0 && x > 23 && x < (stage.theme === "ridge" ? 45 : 91)) continue;
+        const shrub = new THREE.Mesh(foliage, mats.shrub);
+        const h = 2.1 + 1.35 * Math.sin(i * 3.71 + side);
+        shrub.position.set(x, -0.47, side * (stage.halfWidthZ + 3.32 + 1.31 * Math.cos(i)));
+        shrub.rotation.y = i * 2.02;
+        shrub.scale.set(h * 1.3, h, h * 1.3);
+        group.add(shrub);
+        if (i % 3 === 1) {
+          const tree = new THREE.Mesh(foliage, mats.tree);
+          tree.position.set(x, -1.17, side * (stage.halfWidthZ + 8 + 2.4 * Math.sin(i)));
+          tree.rotation.y = i * 1.58;
+          tree.scale.setScalar(h * 2.8 + 4);
+          group.add(tree);
+        }
+      }
+    }
     for (const side of [-1, 1]) {
       for (let i = 0; i < (stage.endX + 75) / 3.7; i++) {
         const x = -18 + i * 3.7 + 2.2 * Math.sin(i * 7.9 + side);
@@ -199,11 +231,12 @@ export function buildStageLandmarks(
     const midX = x0 + len * 0.5;
     const roadMesh = new THREE.Mesh(
       new THREE.BoxGeometry(len, 1.2, roadWidth),
-      stage.theme === "factory" ? mats.steel : mats.asphalt
+      stage.theme === "factory" ? mats.floor : mats.asphalt
     );
-    if (stage.theme !== "factory") {
+    {
+      const tile = stage.theme === "factory" ? 6 : 4.5;
       const uv = roadMesh.geometry.attributes.uv, pos = roadMesh.geometry.attributes.position;
-      for (let i = 8; i < 12; i++) uv.setXY(i, (pos.getX(i) + midX) / 4.5, pos.getZ(i) / 4.5);
+      for (let i = 8; i < 12; i++) uv.setXY(i, (pos.getX(i) + midX) / tile, pos.getZ(i) / tile);
     }
     roadMesh.position.set(midX, -0.6, 0);
     roadMesh.receiveShadow = true;
@@ -252,21 +285,15 @@ export function buildStageLandmarks(
     }
   }
 
-  // Section Tactical Checkpoints (Gantry Post + Comms Antenna + Solar Panel + Beacon)
-  const cpBeaconMat = new THREE.MeshBasicMaterial({ color: "#6ef7cf" });
+  const relay = relayStation(mats, new THREE.MeshBasicMaterial({ color: "#6ef7cf" }));
   for (const sec of stage.sections.slice(1)) {
     const cpZ = -stage.halfWidthZ + 0.75;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.35, 0.65), mats.concrete);
-    base.position.set(sec.x, 0.17, cpZ);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.8, 8), mats.darkSteel);
-    mast.position.set(sec.x, 2.0, cpZ);
-    const commsBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 0.28), mats.oliveArmor);
-    commsBox.position.set(sec.x, 1.55, cpZ + 0.16);
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), cpBeaconMat);
-    beacon.position.set(sec.x, 4.0, cpZ);
+    const station = relay.clone();
+    station.position.set(sec.x, 0, cpZ);
+    station.rotation.y = -Math.PI / 4;
     const sign = mats.makeLabelSprite(`◆ 检查点 · ${sec.name}`, "#8de8ce", "rgba(10,24,32,0.9)", 0.95);
     sign.position.set(sec.x, 4.35, cpZ + 1.15);
-    group.add(base, mast, commsBox, beacon, sign);
+    group.add(station, sign);
   }
 
   // =========================================================================
@@ -372,15 +399,6 @@ export function buildStageLandmarks(
 
     // B. Multi-Tiered Yuelu Mountain Pines, Camphor Trees, Boulders & Gooseneck Streetlamps
     const lampBulbMat = new THREE.MeshBasicMaterial({ color: "#ffd89a" });
-    const lampHaloMat = new THREE.MeshBasicMaterial({
-      color: "#ffcc84",
-      transparent: true,
-      opacity: 0.065,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide
-    });
-    const lampConeGeo = new THREE.ConeGeometry(2.8, 5.4, 12, 1, true);
     const roadsideTree = crossedFoliage();
     const boulderGeo = new THREE.IcosahedronGeometry(1.35, 1);
     repeated.add(roadsideTree);
@@ -423,11 +441,7 @@ export function buildStageLandmarks(
           hood.position.set(x, 5.95, poleZ - side * 1.38);
           const lens = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.62), lampBulbMat);
           lens.position.set(x, 5.87, poleZ - side * 1.38);
-          const halo = new THREE.Mesh(lampConeGeo, lampHaloMat);
-          halo.position.set(x, 3.15, poleZ - side * 1.38);
-          spotlightCones.push(halo);
-
-          group.add(plinth, pole, arm, hood, lens, halo);
+          group.add(plinth, pole, arm, hood, lens);
         }
       }
     }
@@ -438,8 +452,6 @@ export function buildStageLandmarks(
 
     const podium = new THREE.Mesh(new THREE.BoxGeometry(13, 1.2, 25), mats.stone);
     podium.position.set(0, 0.6, 0);
-    const steps = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 10.5), mats.stone);
-    steps.position.set(-7.2, 0.3, 0);
     for (const side of [-1, 1]) {
       const balustrade = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.68, 0.36), mats.stone);
       balustrade.position.set(0, 1.54, side * 12.1);
@@ -478,6 +490,14 @@ export function buildStageLandmarks(
 
     const upperTier = new THREE.Mesh(new THREE.BoxGeometry(7.4, 2.8, 14.2), mats.brick);
     upperTier.position.set(1.0, 11.8, 0);
+    for (const block of [mainBody, upperTier]) {
+      const { position, uv, normal } = block.geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        if (Math.abs(normal.getY(i)) > 0.5) continue;
+        const across = Math.abs(normal.getX(i)) > 0.5 ? position.getZ(i) : position.getX(i);
+        uv.setXY(i, across / 4.2, position.getY(i) / 4.2);
+      }
+    }
     const upperEaveDeck = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.34, 16.4), mats.glazedRoof);
     upperEaveDeck.position.set(1.0, 13.25, 0);
     const upperRoof = new THREE.Mesh(hippedRoof(5.3, 9.0, 3.3), mats.glazedRoof);
@@ -489,7 +509,6 @@ export function buildStageLandmarks(
     hnuSign.position.set(-5.2, 8.9, 0);
     hall.add(
       podium,
-      steps,
       mainBody,
       lowerEaveDeck,
       lowerRoof,
@@ -505,18 +524,19 @@ export function buildStageLandmarks(
     const coneMat = new THREE.MeshBasicMaterial({
       color: "#ffbe73",
       transparent: true,
-      opacity: 0.075,
+      opacity: 0.028,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide
     });
     const sconceMat = new THREE.MeshBasicMaterial({ color: "#ffcb85" });
     const clerestoryMat = new THREE.MeshStandardMaterial({
-      color: "#788c98", emissive: "#698394", emissiveIntensity: 0.5, roughness: 0.68
+      color: "#2c434b", emissive: "#58829f", emissiveIntensity: 0.62, roughness: 0.68
     });
     const roofPanel = new THREE.BoxGeometry(1, 1, 1);
     repeated.add(roofPanel);
 
+    const bayModel = ventilationBay(mats, sconceMat);
     // Continuous dual insulated pipelines along left & right factory walls
     for (const side of [-1, 1]) {
       const pipeZ = side * (stage.halfWidthZ + 1.15);
@@ -525,13 +545,13 @@ export function buildStageLandmarks(
         mats.gunmetal
       );
       upperPipe.rotation.z = Math.PI / 2;
-      upperPipe.position.set(stage.endX * 0.5, 4.2, pipeZ);
+      upperPipe.position.set(stage.endX * 0.5, 6.45, pipeZ);
       const lowerPipe = new THREE.Mesh(
         new THREE.CylinderGeometry(0.2, 0.2, stage.endX + 20, 10),
         mats.crimsonTrim
       );
       lowerPipe.rotation.z = Math.PI / 2;
-      lowerPipe.position.set(stage.endX * 0.5, 3.3, pipeZ);
+      lowerPipe.position.set(stage.endX * 0.5, 5.67, pipeZ);
       group.add(upperPipe, lowerPipe);
     }
 
@@ -547,7 +567,19 @@ export function buildStageLandmarks(
         sconce.position.set(x, 6.2, colZ - side * 0.45);
         group.add(col, gusset, sconce);
         const wallZ = side * (stage.halfWidthZ + 2.2);
-        const wall = new THREE.Mesh(roofPanel, mats.brick);
+        if ((x - 6) % 36 === (side < 0 ? 0 : 18)) {
+          const bay = new THREE.LOD();
+          bay.position.set(x + 9, 0, wallZ - side * 0.31);
+          bay.rotation.y = side < 0 ? 0 : Math.PI;
+          const module = bayModel.housing.clone();
+          const fan = bayModel.fan.clone();
+          fans.push(fan);
+          module.add(fan);
+          bay.addLevel(module, 0);
+          bay.addLevel(bayModel.distant.clone(), 48, 0.1);
+          group.add(bay);
+        }
+        const wall = new THREE.Mesh(roofPanel, mats.darkSteel);
         wall.scale.set(17.95, 5.4, 0.28);
         wall.position.set(x + 9, 2.7, wallZ);
         const windowBand = new THREE.Mesh(roofPanel, clerestoryMat);
@@ -638,9 +670,10 @@ export function buildStageLandmarks(
     // Iconic 岳麓山 · 爱晚亭 (Aiwan Pavilion) perched on rocky cliffside near start!
     const pavilion = new THREE.Group();
     pavilion.position.set(35, 0.5, -(stage.halfWidthZ + 7.2));
-    const cliffRock = new THREE.Mesh(new THREE.DodecahedronGeometry(5.2, 0), mats.stone);
-    cliffRock.position.set(0, -2.4, 0);
+    const cliffRock = new THREE.Mesh(new THREE.DodecahedronGeometry(5.2, 1), mats.stone);
+    cliffRock.position.set(0, -4.01, 0);
     cliffRock.scale.set(1.4, 0.85, 1.2);
+    pavilion.add(new THREE.Mesh(new THREE.BoxGeometry(6.12, 0.76, 6.12).translate(0, -0.36, 0), mats.stone));
     const pavDeck = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.55, 6.2), mats.stone);
     pavDeck.position.set(0, 0.28, 0);
     for (const px of [-2.1, 2.1]) {
@@ -845,7 +878,8 @@ export function buildStageLandmarks(
   }
 
   batchScenery(group, repeated);
-  return { group, exitPulseRing, spotlightCones, waterMesh };
+  group.add(dressStage(stage, spans, mats));
+  return { group, exitPulseRing, spotlightCones, fans, waterMesh };
 }
 
 function buildControlExitGate(

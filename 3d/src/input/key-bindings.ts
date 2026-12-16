@@ -110,8 +110,8 @@ export const KEY_ACTION_SPECS: readonly KeyActionSpec[] = [
   {
     action: "slot2",
     category: "combat",
-    label: "副武器匕首",
-    hint: "切换 2 号槽龙牙战术近战匕首",
+    label: "副武器爪刀",
+    hint: "切换 2 号槽龙牙爪刀",
     defaultCode: "Digit2"
   },
   {
@@ -153,7 +153,7 @@ export const KEY_ACTION_SPECS: readonly KeyActionSpec[] = [
     action: "inspect",
     category: "combat",
     label: "武器检视",
-    hint: "检视当前枪械或战术匕首外观",
+    hint: "检视当前枪械或龙牙爪刀外观",
     defaultCode: "KeyT"
   }
 ];
