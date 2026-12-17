@@ -1,11 +1,14 @@
+import * as THREE from "three";
 import type {
   ArsenalState,
   ClearAward,
   EnemyInstance,
   GameMode,
+  GearSpawn,
   PlayerPhysicsState,
   StageConfig,
   StageRunReview,
+  SupplySpawn,
   Vec3
 } from "../types.ts";
 import { MISSION_RECEIPTS, STORIES, type StoryChapter } from "../generated/story-meta.ts";
@@ -46,6 +49,8 @@ export interface OverlayActionHandlers {
   onSelectCustomMusic: (file: File) => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
+  onCycleQuality: () => void;
+  onTogglePhotoMode: () => void;
   onSensitivityChange: (sens: number) => void;
   onOpenKeymap: () => void;
   onBindKey: (action: KeyAction, code: string) => {
@@ -69,6 +74,8 @@ export class HudController {
   private readonly csuEmblemEl: HTMLImageElement;
   private readonly hnuEmblemEl: HTMLImageElement;
   private readonly keymapBtn: HTMLButtonElement;
+  private readonly qualityBtn: HTMLButtonElement;
+  private readonly photoBtn: HTMLButtonElement;
   private readonly musicStyleBtn: HTMLButtonElement;
   private readonly musicUploadBtn: HTMLButtonElement;
   private readonly audioFileInput: HTMLInputElement;
@@ -77,10 +84,15 @@ export class HudController {
   private readonly pauseBtn: HTMLButtonElement;
   private readonly soundStatusEl: HTMLElement;
 
-  // Screen FX
+  // Screen FX & Tactical 3D Locator / Photo / F3 Overlays
   private readonly lowShieldFx: HTMLElement;
   private readonly shieldActiveFx: HTMLElement;
   private readonly slowActiveFx: HTMLElement;
+  private readonly tacticalCanvas: HTMLCanvasElement;
+  private readonly tacticalCtx: CanvasRenderingContext2D;
+  private readonly perfPillEl: HTMLElement;
+  private readonly photoBarEl: HTMLElement;
+  private readonly projVec = new THREE.Vector3();
 
   // Top HUD
   private readonly compassEl: HTMLElement;
@@ -189,6 +201,8 @@ export class HudController {
     this.csuEmblemEl = q("csu-emblem");
     this.hnuEmblemEl = q("hnu-emblem");
     this.keymapBtn = q("keymap-btn");
+    this.qualityBtn = q("quality-btn");
+    this.photoBtn = q("photo-btn");
     this.musicStyleBtn = q("music-style-btn");
     this.musicUploadBtn = q("music-upload-btn");
     this.audioFileInput = q("audio-file");
@@ -200,6 +214,12 @@ export class HudController {
     this.lowShieldFx = q("low-shield-fx");
     this.shieldActiveFx = q("shield-active-fx");
     this.slowActiveFx = q("slow-active-fx");
+    this.tacticalCanvas = q("tactical-canvas");
+    const tCtx = this.tacticalCanvas.getContext("2d");
+    if (!tCtx) throw new Error("2D context unavailable for #tactical-canvas");
+    this.tacticalCtx = tCtx;
+    this.perfPillEl = q("perf-pill");
+    this.photoBarEl = q("photo-bar");
 
     this.compassEl = q("compass-strip");
     this.stageLabelEl = q("stage-label");
@@ -428,6 +448,9 @@ export class HudController {
       this.filmUnavailable = true;
       this.storyFilmEl.hidden = true;
     });
+
+    this.qualityBtn.addEventListener("click", () => handlers.onCycleQuality());
+    this.photoBtn.addEventListener("click", () => handlers.onTogglePhotoMode());
   }
 
   public getEmblemUris(): { schoolBadge: string; robotBadge: string } {
@@ -439,6 +462,9 @@ export class HudController {
     musicStyle: "chip" | "tactical" | "custom";
     muted: boolean;
     canPause: boolean;
+    qualityLabel?: string;
+    canPhoto?: boolean;
+    inPhotoMode?: boolean;
   }): void {
     this.soundStatusEl.textContent = params.soundText;
     this.musicStyleBtn.textContent =
@@ -449,6 +475,11 @@ export class HudController {
           : "配乐：爽爽的中南";
     this.muteBtn.textContent = params.muted ? "取消静音" : "静音";
     this.pauseBtn.disabled = !params.canPause;
+    if (params.qualityLabel) {
+      this.qualityBtn.textContent = `画质：${params.qualityLabel}`;
+    }
+    this.photoBtn.disabled = !params.canPhoto;
+    this.photoBtn.textContent = params.inPhotoMode ? "退出拍照 [B]" : "拍照 [B]";
   }
 
   public pushBanner(text: string, duration = 3.4): void {
@@ -555,6 +586,293 @@ export class HudController {
       wh.numEl.remove();
     }
     this.worldHits = [];
+    this.clearTacticalCanvas();
+    this.photoBarEl.hidden = true;
+  }
+
+  public resizeTacticalCanvas(cssWidth: number, cssHeight: number): void {
+    const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+    this.tacticalCanvas.width = Math.max(320, Math.floor(cssWidth * dpr));
+    this.tacticalCanvas.height = Math.max(180, Math.floor(cssHeight * dpr));
+    this.tacticalCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  public clearTacticalCanvas(): void {
+    this.tacticalCtx.save();
+    this.tacticalCtx.setTransform(1, 0, 0, 1, 0, 0);
+    this.tacticalCtx.clearRect(0, 0, this.tacticalCanvas.width, this.tacticalCanvas.height);
+    this.tacticalCtx.restore();
+  }
+
+  public updatePerfTelemetry(
+    visible: boolean,
+    stats?: { fps: number; drawCalls: number; triangles: number; qualityLabel: string }
+  ): void {
+    if (!visible || !stats) {
+      this.perfPillEl.hidden = true;
+      return;
+    }
+    this.perfPillEl.hidden = false;
+    const triK = (stats.triangles / 1000).toFixed(1);
+    this.perfPillEl.textContent = `${stats.fps} FPS  /  ${stats.drawCalls} CALLS  /  ${triK}K TRI  /  画质:${stats.qualityLabel}`;
+  }
+
+  public renderPhotoModeHud(params: {
+    fov: number;
+    rollDeg: number;
+    showViewmodel: boolean;
+    legendVisible: boolean;
+  }): void {
+    this.hudEl.hidden = true;
+    this.introEl.hidden = true;
+    this.overlayEl.hidden = true;
+    this.lowShieldFx.style.opacity = "0";
+    this.shieldActiveFx.style.opacity = "0";
+    this.slowActiveFx.style.opacity = "0";
+
+    this.clearTacticalCanvas();
+    if (!params.legendVisible) {
+      this.photoBarEl.hidden = true;
+      return;
+    }
+
+    // Subtle rule-of-thirds optical viewfinder frame on #tactical-canvas
+    const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+    const w = this.tacticalCanvas.width / dpr;
+    const h = this.tacticalCanvas.height / dpr;
+    const c = this.tacticalCtx;
+    c.save();
+    c.strokeStyle = "rgba(224, 238, 234, 0.14)";
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(w / 3, 24);
+    c.lineTo(w / 3, h - 24);
+    c.moveTo((w * 2) / 3, 24);
+    c.lineTo((w * 2) / 3, h - 24);
+    c.moveTo(24, h / 3);
+    c.lineTo(w - 24, h / 3);
+    c.moveTo(24, (h * 2) / 3);
+    c.lineTo(w - 24, (h * 2) / 3);
+    c.stroke();
+
+    // Corner viewfinder brackets
+    c.strokeStyle = "rgba(243, 184, 97, 0.65)";
+    c.lineWidth = 1.6;
+    const m = 22;
+    const arm = 16;
+    c.beginPath();
+    c.moveTo(m, m + arm);
+    c.lineTo(m, m);
+    c.lineTo(m + arm, m);
+    c.moveTo(w - m - arm, m);
+    c.lineTo(w - m, m);
+    c.lineTo(w - m, m + arm);
+    c.moveTo(m, h - m - arm);
+    c.lineTo(m, h - m);
+    c.lineTo(m + arm, h - m);
+    c.moveTo(w - m - arm, h - m);
+    c.lineTo(w - m, h - m);
+    c.lineTo(w - m, h - m - arm);
+    c.stroke();
+    c.restore();
+
+    const focalMm = Math.round(21 / Math.tan((params.fov * Math.PI) / 360));
+    const gunState = params.showViewmodel ? "显示" : "隐藏";
+    const tiltTag = params.rollDeg !== 0 ? ` · 倾角 ${params.rollDeg > 0 ? "+" : ""}${params.rollDeg}°` : "";
+    this.photoBarEl.hidden = false;
+    this.photoBarEl.textContent = `第一人称光学取景  ${focalMm}mm (FOV ${Math.round(params.fov)}°)${tiltTag}   |   鼠标:环视   滚轮/W/S:变焦   Q/E:倾角   G:武器(${gunState})   R:重置   H:隐藏边框   B:返回战斗`;
+  }
+
+  // Ported & adapted from Hollow Wake orpheus-hud.js locator():
+  // Projects 3D tactical objectives, ordnance crates & high-priority threats into viewport space,
+  // clamping off-screen targets to rotating directional chevrons along screen margins.
+  public drawTacticalLocator(params: {
+    active: boolean;
+    camera: THREE.PerspectiveCamera;
+    stage: StageConfig;
+    playerPos: Vec3;
+    playerYaw: number;
+    enemies: EnemyInstance[];
+    gear: GearSpawn[];
+    supplies: SupplySpawn[];
+    wardenDone: boolean;
+    bossDone: boolean;
+    cleanHud: boolean;
+  }): void {
+    this.photoBarEl.hidden = true;
+    this.clearTacticalCanvas();
+    this.hudEl.style.opacity = params.cleanHud ? "0" : "1";
+    if (params.cleanHud || !params.active) return;
+
+    const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+    const w = this.tacticalCanvas.width / dpr;
+    const h = this.tacticalCanvas.height / dpr;
+    if (w < 64 || h < 64) return;
+    const mx = w * 0.5;
+    const my = h * 0.5;
+    const c = this.tacticalCtx;
+    const placedLabels: Array<{ x: number; y: number }> = [];
+
+    const drawMarker = (
+      target: Vec3,
+      label: string,
+      color: string,
+      prominent: boolean,
+      clampToEdge: boolean
+    ) => {
+      const dx = target.x - params.playerPos.x;
+      const dz = target.z - params.playerPos.z;
+      const dist = Math.hypot(dx, target.y - params.playerPos.y, dz);
+      // Player yaw: 0 = +X, +PI/2 = +Z
+      const worldAngle = Math.atan2(dz, dx);
+      let relAngle = worldAngle - params.playerYaw;
+      while (relAngle > Math.PI) relAngle -= Math.PI * 2;
+      while (relAngle < -Math.PI) relAngle += Math.PI * 2;
+
+      this.projVec.set(target.x, target.y, target.z).project(params.camera);
+      let sx = mx + this.projVec.x * mx;
+      let sy = my - this.projVec.y * my;
+      const offScreen =
+        this.projVec.z > 1 || sx < 48 || sx > w - 48 || sy < 54 || sy > h - 86;
+
+      if (offScreen) {
+        if (!clampToEdge) return;
+        sx = mx + Math.max(-1, Math.min(1, Math.sin(relAngle) * 1.55)) * (mx - 62);
+        sy = Math.cos(relAngle) < 0 ? h - 102 : Math.max(76, Math.min(h - 118, sy));
+      }
+
+      let labelY = sy - (prominent ? 21 : 17);
+      for (const prev of placedLabels) {
+        if (Math.abs(sx - prev.x) < 138 && Math.abs(labelY - prev.y) < 20) {
+          labelY = prev.y - 21;
+        }
+      }
+      placedLabels.push({ x: sx, y: labelY });
+
+      c.save();
+      c.globalAlpha = prominent ? 0.96 : 0.78;
+      c.strokeStyle = color;
+      c.fillStyle = color;
+      c.shadowColor = "rgba(2, 8, 12, 0.9)";
+      c.shadowBlur = 5;
+
+      if (!offScreen) {
+        const r = prominent ? 8 : 5.5;
+        c.lineWidth = prominent ? 1.8 : 1.4;
+        c.beginPath();
+        c.moveTo(sx, sy - r);
+        c.lineTo(sx + r, sy);
+        c.lineTo(sx, sy + r);
+        c.lineTo(sx - r, sy);
+        c.closePath();
+        c.stroke();
+
+        c.beginPath();
+        c.moveTo(sx, sy + r + 3);
+        c.lineTo(sx, sy + r + 12);
+        c.stroke();
+      } else {
+        c.translate(sx, sy);
+        c.rotate(relAngle);
+        c.lineWidth = 2.2;
+        c.beginPath();
+        c.moveTo(-7, -5);
+        c.lineTo(7, 0);
+        c.lineTo(-7, 5);
+        c.stroke();
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      c.font = `${prominent ? "700 12.5px" : "600 11.5px"} Consolas, "Microsoft YaHei", monospace`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(`${label} · ${Math.max(1, Math.ceil(dist))}M`, sx, labelY);
+      c.restore();
+    };
+
+    // 1. Primary mission objective waypoint (always clamps to viewport edge)
+    let objPos: Vec3 = { x: params.stage.goalX, y: 2.2, z: 0 };
+    let objLabel = params.stage.index === 3 ? "湘江停火广播塔" : "战区突破信标";
+    let objColor = "#f3b861";
+
+    const wardenEnemy = params.enemies.find(e => e.hp > 0 && e.type === "warden");
+    const bossEnemy = params.enemies.find(e => e.hp > 0 && e.type === "boss");
+
+    if (params.stage.warden && !params.wardenDone && wardenEnemy) {
+      objPos = { x: wardenEnemy.pos.x, y: wardenEnemy.pos.y + 2.3, z: wardenEnemy.pos.z };
+      objLabel = wardenEnemy.phase === "exposed" ? "巡卫核心暴露" : "浮桥涡翼巡卫";
+      objColor = wardenEnemy.phase === "exposed" ? "#7cefd2" : "#ff6b57";
+    } else if (!params.bossDone && bossEnemy && params.playerPos.x >= params.stage.boss.minX - 42) {
+      objPos = { x: bossEnemy.pos.x, y: bossEnemy.pos.y + 2.8, z: bossEnemy.pos.z };
+      objLabel =
+        bossEnemy.phase === "exposed" ? `${params.stage.boss.name}·核心` : params.stage.boss.name;
+      objColor = bossEnemy.phase === "exposed" ? "#7cefd2" : "#ff6b57";
+    } else if (!params.bossDone) {
+      objPos = { x: params.stage.boss.minX, y: 2.0, z: 0 };
+      objLabel = `首领防区·${params.stage.boss.name}`;
+    }
+
+    drawMarker(objPos, objLabel, objColor, true, true);
+
+    // 2. Nearby uncollected Tactical Ordnance Cases (within 55m)
+    for (const g of params.gear) {
+      if (Math.abs(g.x - params.playerPos.x) > 55) continue;
+      const gName =
+        g.type === "rocket"
+          ? "高爆火箭筒"
+          : g.type === "guard"
+            ? "校徽战术盾"
+            : g.type === "slow"
+              ? "缓速力场"
+              : params.stage.special?.short ?? "特殊武器";
+      drawMarker({ x: g.x, y: g.y + 1.05, z: g.z }, gName, "#7cefd2", false, false);
+    }
+
+    // 3. Nearest active threat (within 36m, excluding already-marked boss/warden)
+    const nearestThreat = params.enemies
+      .filter(
+        e =>
+          e.hp > 0 &&
+          e.type !== "target" &&
+          e !== wardenEnemy &&
+          e !== bossEnemy &&
+          Math.abs(e.pos.x - params.playerPos.x) < 36
+      )
+      .sort(
+        (a, b) =>
+          Math.hypot(a.pos.x - params.playerPos.x, a.pos.z - params.playerPos.z) -
+          Math.hypot(b.pos.x - params.playerPos.x, b.pos.z - params.playerPos.z)
+      )[0];
+    if (nearestThreat) {
+      const tName = nearestThreat.type === "drone" ? "战术无人机" : "巡逻机甲";
+      drawMarker(
+        {
+          x: nearestThreat.pos.x,
+          y: nearestThreat.pos.y + (nearestThreat.type === "drone" ? 0.65 : 1.85),
+          z: nearestThreat.pos.z
+        },
+        tName,
+        "#ff7d66",
+        false,
+        true
+      );
+    }
+
+    // Keep supplies subtly tagged if shield or ammo is low
+    if (params.supplies.length > 0) {
+      const nearSupply = params.supplies
+        .filter(s => Math.abs(s.x - params.playerPos.x) < 28)
+        .sort((a, b) => Math.abs(a.x - params.playerPos.x) - Math.abs(b.x - params.playerPos.x))[0];
+      if (nearSupply) {
+        drawMarker(
+          { x: nearSupply.x, y: nearSupply.y + 0.75, z: nearSupply.z },
+          nearSupply.type === "shield" ? "护盾补给" : "弹药补给",
+          "#b9e8ff",
+          false,
+          false
+        );
+      }
+    }
   }
 
   // ===========================================================================
@@ -1042,7 +1360,7 @@ export class HudController {
   // Menus & After-Action Review (#overlay)
   // ===========================================================================
   public showMenuOverlay(params: {
-    mode: Exclude<GameMode, "intro" | "playing" | "ending">;
+    mode: Exclude<GameMode, "intro" | "playing" | "photo" | "ending">;
     stage: StageConfig;
     sectionName: string;
     score: number;
@@ -1323,8 +1641,18 @@ export class HudController {
         { text: " 快刀 / " },
         { kbd: k("shield") },
         { text: " 防暴盾 / " },
+        { kbd: k("quickTurn") },
+        { text: " 180°急转 / " },
         { kbd: k("inspect") },
         { text: " 检视" }
+      ]),
+      makeLine([
+        { kbd: "Tab" },
+        { text: " 战术目标定位 / " },
+        { kbd: "B" },
+        { text: " 第一人称取景拍照 / " },
+        { kbd: "F3" },
+        { text: " 渲染帧率监控" }
       ])
     );
   }

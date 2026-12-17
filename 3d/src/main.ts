@@ -77,6 +77,12 @@ import {
   type KeyAction,
   type KeyBindings
 } from "./input/key-bindings.ts";
+import {
+  FirstPersonPhotoController,
+  QUICK_TURN_RADIANS,
+  partitionSimulationSubsteps,
+  stepQuickTurn
+} from "./camera/photo-orbit.ts";
 
 interface CheckpointSnapshot {
   sectionIndex: number;
@@ -159,6 +165,23 @@ class YueluBeaconGame {
     comboSide: 1 | -1;
   } | null = null;
 
+  // Ported Hollow Wake First-Person Viewfinder Photo Mode, Quick-Turn, Locator, Telemetry & Tactile Camera Impulses
+  private readonly photoOrbit = new FirstPersonPhotoController();
+  private quickTurnRemaining = 0;
+  private locatorHold = false;
+  private locatorPulseTimer = 0;
+  private cleanHud = false;
+  private showPerfStats = false;
+  private fpsAccumSec = 0;
+  private fpsFrames = 0;
+  private currentFps = 60;
+  private damageOpticalPulse = 0;
+  private landingCompress = 0;
+  private accelTilt = 0;
+  private prevForwardSpeed = 0;
+  private prevBobStep = 0;
+  private prevSliding = false;
+
   constructor() {
     const canvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
     const viewport = document.getElementById("viewport");
@@ -191,8 +214,30 @@ class YueluBeaconGame {
       },
       onTogglePause: () => {
         this.hud.closeKeymapModal();
-        if (this.mode === "playing") this.pauseGame();
-        else if (this.mode === "paused") this.resumeGame();
+        if (this.mode === "photo") {
+          this.leavePhotoMode(false);
+          this.pauseGame();
+        } else if (this.mode === "playing") {
+          this.pauseGame();
+        } else if (this.mode === "paused") {
+          this.resumeGame();
+        }
+      },
+      onCycleQuality: () => {
+        const preset = this.sceneManager.cycleQuality();
+        this.handleResize();
+        this.syncAudioBar();
+        if (this.mode === "playing") {
+          this.hud.pushBanner(`渲染光学画质已切换为【${preset.label}】`, 2.0);
+        }
+      },
+      onTogglePhotoMode: () => {
+        this.hud.closeKeymapModal();
+        if (this.mode === "playing") {
+          this.enterPhotoMode();
+        } else if (this.mode === "photo") {
+          this.leavePhotoMode(true);
+        }
       },
       onSensitivityChange: (sens: number) => {
         this.mouseSensitivity = sens;
@@ -201,8 +246,12 @@ class YueluBeaconGame {
         this.keys.clear();
         this.fireHeld = false;
         this.adsHeld = false;
+        this.locatorHold = false;
         this.crouchToggled = false;
-        if (this.mode === "playing") {
+        if (this.mode === "photo") {
+          this.leavePhotoMode(false);
+          this.pauseGame();
+        } else if (this.mode === "playing") {
           this.pauseGame();
         } else {
           this.releaseMouseLock();
@@ -254,13 +303,42 @@ class YueluBeaconGame {
   }
 
   private syncAudioBar(): void {
-    const soundText = this.sound.syncMusic(this.mode, this.levelIndex, this.isEpilogue);
+    const effectiveAudioMode: GameMode = this.mode === "photo" ? "paused" : this.mode;
+    const soundText = this.sound.syncMusic(effectiveAudioMode, this.levelIndex, this.isEpilogue);
     this.hud.updateTopBarStatus({
       soundText,
       musicStyle: this.sound.musicStyle,
       muted: this.sound.muted,
-      canPause: this.mode === "playing" || this.mode === "paused"
+      canPause: this.mode === "playing" || this.mode === "paused" || this.mode === "photo",
+      qualityLabel: this.sceneManager.getQualityPreset().label,
+      canPhoto: this.mode === "playing" || this.mode === "photo",
+      inPhotoMode: this.mode === "photo"
     });
+  }
+
+  private enterPhotoMode(): void {
+    if (this.mode !== "playing") return;
+    this.fireHeld = false;
+    this.adsHeld = false;
+    this.locatorHold = false;
+    this.quickTurnRemaining = 0;
+    this.keys.clear();
+    this.photoOrbit.enter(this.yaw, this.pitch);
+    this.mode = "photo";
+    this.sound.playCue("photoShutter");
+    this.syncAudioBar();
+  }
+
+  private leavePhotoMode(resumeCombat: boolean): void {
+    if (this.mode !== "photo") return;
+    this.photoOrbit.leave();
+    this.keys.clear();
+    this.mode = "playing";
+    this.hud.clearTacticalCanvas();
+    if (resumeCombat) {
+      this.requestMouseLock();
+      this.syncAudioBar();
+    }
   }
 
   private requestMouseLock(): void {
@@ -303,19 +381,34 @@ class YueluBeaconGame {
       this.keys.clear();
       this.fireHeld = false;
       this.adsHeld = false;
-      if (this.mode === "playing") {
+      this.locatorHold = false;
+      if (this.mode === "photo") {
+        this.leavePhotoMode(false);
+        this.pauseGame();
+      } else if (this.mode === "playing") {
         this.pauseGame();
       }
     });
 
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && this.mode === "playing") {
-        this.pauseGame();
+      if (document.hidden) {
+        if (this.mode === "photo") {
+          this.leavePhotoMode(false);
+          this.pauseGame();
+        } else if (this.mode === "playing") {
+          this.pauseGame();
+        }
       }
     });
 
     this.canvas.addEventListener("mousedown", e => {
       this.sound.init();
+      if (this.mode === "photo") {
+        if (document.pointerLockElement !== this.canvas) {
+          this.requestMouseLock();
+        }
+        return;
+      }
       if (this.mode !== "playing") return;
       if (document.pointerLockElement !== this.canvas) {
         this.requestMouseLock();
@@ -342,6 +435,12 @@ class YueluBeaconGame {
     });
 
     window.addEventListener("mousemove", e => {
+      if (this.mode === "photo") {
+        if (document.pointerLockElement === this.canvas || (e.buttons & 1) !== 0) {
+          this.photoOrbit.onMouseMove(e.movementX, e.movementY, this.mouseSensitivity);
+        }
+        return;
+      }
       if (this.mode !== "playing") return;
       if (document.pointerLockElement !== this.canvas && (e.buttons & 1) === 0) return;
 
@@ -370,6 +469,10 @@ class YueluBeaconGame {
     window.addEventListener(
       "wheel",
       e => {
+        if (this.mode === "photo") {
+          this.photoOrbit.onWheel(e.deltaY);
+          return;
+        }
         if (this.mode !== "playing") return;
         if (Math.abs(e.deltaY) < 4) return;
         const now = performance.now();
@@ -384,9 +487,50 @@ class YueluBeaconGame {
     window.addEventListener("keydown", e => {
       if (this.hud.isKeymapOpen()) return;
 
+      if (!e.repeat && e.code === "F3" && !this.isCodeBoundToAnyAction("F3")) {
+        e.preventDefault();
+        this.showPerfStats = !this.showPerfStats;
+        return;
+      }
+
       this.keys.add(e.code);
 
+      if (this.mode === "photo") {
+        if (e.code === "Space" || e.code === "Tab" || e.code.startsWith("Arrow")) {
+          e.preventDefault();
+        }
+        if (e.repeat) return;
+        if (e.code === "Escape") {
+          e.preventDefault();
+          this.leavePhotoMode(false);
+          this.pauseGame();
+          return;
+        }
+        if (e.code === "KeyB") {
+          e.preventDefault();
+          this.leavePhotoMode(true);
+          return;
+        }
+        if (e.code === "KeyR") {
+          this.photoOrbit.resetFraming();
+          return;
+        }
+        if (e.code === "KeyG") {
+          this.photoOrbit.showViewmodel = !this.photoOrbit.showViewmodel;
+          return;
+        }
+        if (e.code === "KeyH") {
+          this.photoOrbit.legendVisible = !this.photoOrbit.legendVisible;
+          return;
+        }
+        return;
+      }
+
       if (this.mode === "playing") {
+        if (e.code === "Tab" && !this.isCodeBoundToAnyAction("Tab")) {
+          e.preventDefault();
+          this.locatorHold = true;
+        }
         const { preventDefault, action } = resolveDiscreteKeyAction(this.keyBindings, e.code, e.repeat);
         if (preventDefault) {
           e.preventDefault();
@@ -394,6 +538,11 @@ class YueluBeaconGame {
         if (e.repeat) return;
         if (e.code === "Escape") {
           this.pauseGame();
+          return;
+        }
+        if (e.code === "KeyB" && !this.isCodeBoundToAnyAction("KeyB")) {
+          e.preventDefault();
+          this.enterPhotoMode();
           return;
         }
         switch (action) {
@@ -406,6 +555,10 @@ class YueluBeaconGame {
             break;
           case "crouchToggle":
             this.crouchToggled = !this.crouchToggled;
+            break;
+          case "quickTurn":
+            this.quickTurnRemaining = QUICK_TURN_RADIANS;
+            this.sound.playCue("quickTurn");
             break;
           case "reload":
             if (tryReloadRifle(this.arsenal)) {
@@ -438,6 +591,7 @@ class YueluBeaconGame {
           case "shield":
             if (tryRaiseShield(this.arsenal)) {
               this.sound.playCue("shieldRaise");
+              this.sceneManager.triggerShockwave(this.getEyePosition(), "#7cefd2", 0.65, 0.48);
               this.hud.pushBanner("中南校徽防暴盾展开 · 1.0s 正面火力格挡", 1.5);
             }
             break;
@@ -467,6 +621,9 @@ class YueluBeaconGame {
 
     window.addEventListener("keyup", e => {
       this.keys.delete(e.code);
+      if (e.code === "Tab") {
+        this.locatorHold = false;
+      }
     });
   }
 
@@ -484,6 +641,7 @@ class YueluBeaconGame {
     const h = Math.max(180, Math.floor(rect.height));
     this.sceneManager.resize(w, h);
     this.viewmodel.resize(w, h);
+    this.hud.resizeTacticalCanvas(w, h);
   }
 
   // ===========================================================================
@@ -582,6 +740,8 @@ class YueluBeaconGame {
     this.mode = "playing";
     this.fireHeld = false;
     this.adsHeld = false;
+    this.locatorHold = false;
+    this.locatorPulseTimer = 3.4;
     this.keys.clear();
     if (this.hud.isKeymapOpen()) {
       this.pauseGame();
@@ -689,6 +849,16 @@ class YueluBeaconGame {
     this.hitstopTimer = 0;
     this.daggerLungeTimer = 0;
     this.pendingDaggerStrike = null;
+    this.photoOrbit.leave();
+    this.quickTurnRemaining = 0;
+    this.locatorHold = false;
+    this.locatorPulseTimer = 3.2;
+    this.damageOpticalPulse = 0;
+    this.landingCompress = 0;
+    this.accelTilt = 0;
+    this.prevForwardSpeed = 0;
+    this.prevBobStep = 0;
+    this.prevSliding = false;
 
     this.physics = createPlayerPhysicsState({ x: activeSec.spawnX, y: 0, z: 0 });
     this.decks = instantiateMovingDecks(this.stage);
@@ -707,11 +877,19 @@ class YueluBeaconGame {
 
     this.hud.clearTransientHud();
     this.viewmodel.setStageLighting(this.stage.theme);
+    this.sound.setStageAcoustics(this.stage.theme);
     this.sceneManager.loadStage(this.stage, this.decks, this.enemies, this.supplies, this.gear);
   }
 
   private showCurrentOverlay(): void {
-    if (this.mode === "intro" || this.mode === "playing" || this.mode === "ending") return;
+    if (
+      this.mode === "intro" ||
+      this.mode === "playing" ||
+      this.mode === "photo" ||
+      this.mode === "ending"
+    ) {
+      return;
+    }
     const sec = this.stage.sections[this.sectionIndex] ?? this.stage.sections[0];
     this.hud.showMenuOverlay({
       mode: this.mode,
@@ -730,13 +908,17 @@ class YueluBeaconGame {
   private getEyePosition(): Vec3 {
     return {
       x: this.physics.pos.x,
-      y: this.physics.pos.y + this.physics.eyeHeight,
+      y: this.physics.pos.y + this.physics.eyeHeight - this.landingCompress,
       z: this.physics.pos.z
     };
   }
 
   private getLookDirection(includeShake = false): Vec3 {
-    const p = clamp(this.pitch + (includeShake ? this.shake.x : 0), -1.42, 1.42);
+    const p = clamp(
+      this.pitch + (includeShake ? this.shake.x - this.accelTilt : 0),
+      -1.42,
+      1.42
+    );
     const y = this.yaw + (includeShake ? this.shake.y : 0);
     const cosP = Math.cos(p);
     return {
@@ -903,6 +1085,25 @@ class YueluBeaconGame {
     this.viewmodel.triggerShotEffects(weaponBefore, shotColor);
     this.sceneManager.flashMuzzle(shots[0].pos, shotColor);
 
+    if (weaponBefore === "special" && specialKind) {
+      // Ported Hollow Wake 3-strand branching plasma induction arc ribbon + shockwave
+      const collisionWorld = this.buildCurrentCollisionWorld();
+      const maxReach = specialKind === "pulse" ? 52 : 20;
+      const wallDist = raycastWorld(eyePos, lookDir, maxReach, collisionWorld);
+      const limit = wallDist ?? maxReach;
+      const enemyHit = raycastEnemies(eyePos, lookDir, limit, this.enemies, this.stage.index);
+      const contactDist = enemyHit ? enemyHit.distance : limit;
+      const contactPt: Vec3 = {
+        x: eyePos.x + lookDir.x * contactDist,
+        y: eyePos.y + lookDir.y * contactDist,
+        z: eyePos.z + lookDir.z * contactDist
+      };
+      this.sceneManager.spawnPlasmaBolt(shots[0].pos, contactPt, specialKind);
+      if (specialKind === "pulse") {
+        this.sceneManager.triggerShockwave(shots[0].pos, "#6eeeff", 0.55, 0.42);
+      }
+    }
+
     if (weaponBefore === "rocket") {
       this.sound.playWeaponFire("rocket");
     } else if (weaponBefore === "special" && specialKind) {
@@ -984,6 +1185,8 @@ class YueluBeaconGame {
     if (res.kind === "orb") {
       this.viewmodel.triggerDaggerHitImpulse("flesh", heavy);
       this.sceneManager.spawnSparks(res.pos, "#7cf6ff", 14, 1.3, false);
+      this.sceneManager.spawnPlasmaBolt(this.getEyePosition(), res.pos, "orb");
+      this.sceneManager.triggerShockwave(res.pos, "#7cf6ff", 0.55, 0.4);
       this.hud.triggerHitmarker("crit");
       this.sound.playCue("daggerHit");
     } else if (res.kind === "armor") {
@@ -1031,6 +1234,7 @@ class YueluBeaconGame {
     );
     if (res.kind === "orb") {
       this.sceneManager.spawnSparks(res.pos, "#7cf6ff", 12, 1.2, false);
+      this.sceneManager.spawnPlasmaBolt(this.getEyePosition(), res.pos, "orb");
       this.hud.triggerHitmarker("crit");
       this.sound.playHitmarker("crit");
     } else if (res.kind === "armor") {
@@ -1084,7 +1288,7 @@ class YueluBeaconGame {
     this.addCameraShake(0.24, 0, (Math.random() - 0.5) * 0.45);
     this.defeatedIds.add(enemy.id);
     this.sceneManager.flashExplosion(enemy.pos);
-    this.sound.playCue("enemyDown");
+    this.sound.playSpatialCue("enemyDown", enemy.pos, 1.05);
 
     if (enemy.type === "boss") {
       const pts = this.stage.boss.score;
@@ -1116,6 +1320,8 @@ class YueluBeaconGame {
     if (this.mode !== "playing" || this.invulnTimer > 0) return;
     this.shield = Math.max(0, this.shield - amount);
     this.invulnTimer = 0.95;
+    this.damageOpticalPulse = 1.0;
+    this.addCameraShake(0.24, (Math.random() - 0.5) * 0.16, (Math.random() - 0.5) * 0.32);
     this.sound.playCue("playerHit");
     this.hud.triggerDamageArc(sourcePos, this.physics.pos, this.yaw);
 
@@ -1146,22 +1352,85 @@ class YueluBeaconGame {
     this.lastFrameMs = nowMs;
     const timeSec = nowMs / 1000;
 
+    this.damageOpticalPulse = Math.max(0, this.damageOpticalPulse - dt * 2.35);
+    this.sceneManager.beginFrame();
+
     if (this.mode === "intro") {
       this.stepIntro(dt);
     } else if (this.mode === "playing") {
       this.stepGameplay(dt, timeSec);
+    } else if (this.mode === "photo") {
+      this.stepPhotoMode(dt, timeSec);
     } else if (this.mode === "ending") {
       this.stepEnding(dt, timeSec);
     } else {
       this.sync3DPreview(timeSec);
     }
 
-    this.sceneManager.render();
-    if (this.mode === "playing" || this.mode === "ending") {
+    this.sceneManager.render({
+      timeSec,
+      dt,
+      damagePulse: this.mode === "photo" ? 0 : this.damageOpticalPulse,
+      shieldRatio: this.mode === "playing" ? this.shield / MAX_SHIELD : 1,
+      shieldActive: this.mode === "playing" && this.arsenal.shieldTimer > 0
+    });
+    if (
+      this.mode === "playing" ||
+      this.mode === "ending" ||
+      (this.mode === "photo" && this.photoOrbit.showViewmodel)
+    ) {
       this.viewmodel.renderOverlay(this.sceneManager.renderer);
     }
 
+    // Measure full-frame FPS & GPU draw calls / triangles after all passes complete
+    this.fpsAccumSec += dt;
+    this.fpsFrames++;
+    if (this.fpsAccumSec >= 0.5) {
+      this.currentFps = Math.round(this.fpsFrames / this.fpsAccumSec);
+      this.fpsAccumSec = 0;
+      this.fpsFrames = 0;
+    }
+    const telemetry = this.sceneManager.getRenderTelemetry();
+    this.hud.updatePerfTelemetry(this.showPerfStats, {
+      fps: this.currentFps,
+      ...telemetry
+    });
+
     requestAnimationFrame(ts => this.frameLoop(ts));
+  }
+
+  private stepPhotoMode(dt: number, timeSec: number): void {
+    this.photoOrbit.stepControls(this.keys, dt);
+    const pose = this.photoOrbit.compose(this.getEyePosition());
+    this.sound.updateListener(pose.eyePos, pose.lookDir);
+
+    this.sceneManager.updateFrame({
+      eyePos: pose.eyePos,
+      lookDir: pose.lookDir,
+      cameraRoll: pose.cameraRoll,
+      fov: pose.fov,
+      instantFov: true,
+      decks: this.decks,
+      enemies: this.enemies,
+      orbs: this.orbs,
+      projectiles: this.projectiles,
+      supplies: this.supplies,
+      gear: this.gear,
+      wardenDone: this.isWardenDefeated(),
+      bossDone: this.isBossDefeated(),
+      endingTime: 0,
+      timeSec,
+      dt: 0,
+      playerPos: this.physics.pos,
+      playerSpeed: 0
+    });
+
+    this.hud.renderPhotoModeHud({
+      fov: pose.fov,
+      rollDeg: Math.round((pose.cameraRoll * 180) / Math.PI),
+      showViewmodel: pose.showViewmodel,
+      legendVisible: pose.legendVisible
+    });
   }
 
   private stepIntro(dt: number): void {
@@ -1188,9 +1457,17 @@ class YueluBeaconGame {
       dt = rawDt * 0.18;
     }
 
-    this.levelTime += dt;
     this.invulnTimer = Math.max(0, this.invulnTimer - rawDt);
     this.daggerLungeTimer = Math.max(0, this.daggerLungeTimer - rawDt);
+    this.locatorPulseTimer = Math.max(0, this.locatorPulseTimer - rawDt);
+    this.landingCompress *= Math.exp(-rawDt * 13);
+
+    // Smooth 180-degree tactical quick-turn (ported from Hollow Wake orpheus-run.js)
+    if (this.quickTurnRemaining > 0) {
+      const qt = stepQuickTurn(this.quickTurnRemaining, rawDt);
+      this.yaw += qt.deltaYaw;
+      this.quickTurnRemaining = qt.remaining;
+    }
 
     // Solve 2nd-order camera screen shake & strafe tilt (How to Fish PlayerScreenShake + _walkTiltAmount)
     advanceRecoil(this.shake, this.shakeVelocity, 235, 22, rawDt);
@@ -1207,10 +1484,7 @@ class YueluBeaconGame {
       this.pitch = clamp(this.pitch + keyPitch, -1.32, 1.32);
     }
 
-    // 1. Update Moving Gondolas / River Ferries BEFORE player physics (Review Focus #3)
-    updateMovingDecks(this.decks, this.levelTime);
-
-    // 2. Step Player 3D Kinematics
+    // 1 & 2. Sub-stepped 60Hz Moving Decks + Player 3D Kinematics (ported from Hollow Wake entry-module.js)
     const forwardInput =
       Number(isActionActive(this.keyBindings, "moveForward", this.keys)) -
       Number(isActionActive(this.keyBindings, "moveBackward", this.keys));
@@ -1231,27 +1505,79 @@ class YueluBeaconGame {
       !this.adsHeld &&
       (isDagger || (!this.fireHeld && this.arsenal.fireCooldown <= 0.02));
 
-    const collisionWorld = this.buildCurrentCollisionWorld();
+    let collisionWorld = this.buildCurrentCollisionWorld();
     const lungeBoost = this.daggerLungeTimer > 0 ? 5.6 * (this.daggerLungeTimer / 0.16) : 0;
-    const physRes = stepPlayerPhysics(
-      this.physics,
-      {
-        forward: forwardInput,
-        right: rightInput,
-        yaw: this.yaw,
-        sprint: wantsSprint,
-        crouch: wantsCrouch,
-        jumpPressed: this.jumpQueued,
-        ads: this.adsHeld && !isDagger,
-        daggerEquipped: isDagger,
-        lungeBoost
-      },
-      collisionWorld,
-      dt
-    );
+    const wasGrounded = this.physics.grounded;
+    const preFallSpeed = Math.max(0, -this.physics.vel.y);
+    const { steps: physSteps, subDt } = partitionSimulationSubsteps(dt, 0.017);
+    let fellInGap = false;
+    let jumpPending = this.jumpQueued;
     this.jumpQueued = false;
 
-    if (physRes.fellInGap) {
+    for (let s = 0; s < physSteps; s++) {
+      this.levelTime += subDt;
+      updateMovingDecks(this.decks, this.levelTime);
+      collisionWorld = this.buildCurrentCollisionWorld();
+      const subRes = stepPlayerPhysics(
+        this.physics,
+        {
+          forward: forwardInput,
+          right: rightInput,
+          yaw: this.yaw,
+          sprint: wantsSprint,
+          crouch: wantsCrouch,
+          jumpPressed: jumpPending,
+          ads: this.adsHeld && !isDagger,
+          daggerEquipped: isDagger,
+          lungeBoost
+        },
+        collisionWorld,
+        subDt
+      );
+      jumpPending = false;
+      if (subRes.fellInGap) {
+        fellInGap = true;
+        break;
+      }
+    }
+
+    const onMetalDeck =
+      this.stage.theme === "factory" ||
+      this.stage.theme === "river" ||
+      this.physics.rideId !== null ||
+      this.physics.pos.y > 0.45;
+
+    // Tactile landing knee compression & physicalized landing thud
+    if (!wasGrounded && this.physics.grounded && preFallSpeed > 2.1 && !fellInGap) {
+      this.landingCompress = Math.min(0.14, preFallSpeed * 0.014);
+      this.addCameraShake(Math.min(0.2, preFallSpeed * 0.02), 0, 0);
+      this.sound.playLandingThud(preFallSpeed, onMetalDeck);
+    }
+
+    // Slide scrape cue & rhythmic physicalized footsteps synced to bobPhase
+    const isSliding = this.physics.slideTimer > 0;
+    if (isSliding && !this.prevSliding && this.physics.grounded) {
+      this.sound.playCue("slide");
+    }
+    this.prevSliding = isSliding;
+
+    const horizSpeed = Math.hypot(this.physics.vel.x, this.physics.vel.z);
+    const bobStep = Math.floor(this.physics.bobPhase / Math.PI);
+    if (bobStep !== this.prevBobStep) {
+      this.prevBobStep = bobStep;
+      if (this.physics.grounded && !isSliding && horizSpeed > 1.85) {
+        this.sound.playFootstep(this.physics.sprinting, onMetalDeck);
+      }
+    }
+
+    // Subtle forward acceleration / braking camera pitch impulse (Hollow Wake orpheus-run.js)
+    const forwardSpeed =
+      this.physics.vel.x * Math.cos(this.yaw) + this.physics.vel.z * Math.sin(this.yaw);
+    const rawAccel = clamp((forwardSpeed - this.prevForwardSpeed) / Math.max(0.004, rawDt), -26, 26);
+    this.prevForwardSpeed = forwardSpeed;
+    this.accelTilt += (rawAccel * 0.00055 - this.accelTilt) * (1 - Math.exp(-rawDt * 11));
+
+    if (fellInGap) {
       this.hud.pushBanner("跌入深沟险段 · 已拉回安全栈桥边缘", 2.4);
       this.damagePlayer(1, "跌落深沟", null);
       if (this.mode !== "playing") return;
@@ -1318,8 +1644,10 @@ class YueluBeaconGame {
     });
     if (enemyRes.spawnedShots.length > 0) {
       this.projectiles.push(...enemyRes.spawnedShots);
+      this.sound.playSpatialCue("enemyFire", enemyRes.spawnedShots[0].pos, 0.95);
     }
     for (const cue of enemyRes.cues) {
+      if (cue === "enemyFire" && enemyRes.spawnedShots.length > 0) continue;
       this.sound.playCue(cue);
     }
     for (const note of enemyRes.notices) {
@@ -1380,6 +1708,7 @@ class YueluBeaconGame {
     const eyePos = this.getEyePosition();
     const aimLook = this.getLookDirection(false);
     const camLook = this.getLookDirection(true);
+    this.sound.updateListener(eyePos, camLook);
     const laser = this.computeTacticalLaserSight(eyePos, aimLook, collisionWorld);
 
     this.sceneManager.updateFrame({
@@ -1400,7 +1729,10 @@ class YueluBeaconGame {
       bossDone: this.isBossDefeated(),
       endingTime: 0,
       timeSec,
-      dt: rawDt
+      dt: rawDt,
+      playerPos: this.physics.pos,
+      playerSpeed: horizSpeed,
+      onArcStrike: pos => this.sound.playSpatialCue("arcFault", pos, 0.9)
     });
 
     this.hud.updateGameplayHud({
@@ -1417,6 +1749,20 @@ class YueluBeaconGame {
       bossDone: this.isBossDefeated(),
       dt: rawDt
     });
+
+    this.hud.drawTacticalLocator({
+      active: this.locatorHold || this.locatorPulseTimer > 0,
+      camera: this.sceneManager.camera,
+      stage: this.stage,
+      playerPos: this.physics.pos,
+      playerYaw: this.yaw,
+      enemies: this.enemies,
+      gear: this.gear,
+      supplies: this.supplies,
+      wardenDone: this.isWardenDefeated(),
+      bossDone: this.isBossDefeated(),
+      cleanHud: this.cleanHud
+    });
   }
 
   private checkSectionsAndPickups(): void {
@@ -1429,6 +1775,7 @@ class YueluBeaconGame {
         applyCheckpointSupply(this.arsenal, sec.ammoFloor);
         const added = getTotalRifleAmmo(this.arsenal) - before;
         this.checkpointSnapshot = this.captureCheckpointSnapshot();
+        this.locatorPulseTimer = 3.2;
         this.sound.playCue("pickup");
         this.hud.pushBanner(
           `检查点【${sec.name}】${added > 0 ? ` · 保底补弹 +${added}` : ""} · ${sec.hint}`,
@@ -1558,7 +1905,7 @@ class YueluBeaconGame {
               z: proj.pos.z + dir.z * impactDist
             };
             this.sceneManager.flashExplosion(blastPos);
-            this.sound.playCue("explosion");
+            this.sound.playSpatialCue("explosion", blastPos, 1.15);
             this.addCameraShake(0.45, 0, (Math.random() - 0.5) * 0.7);
             const blastRes = resolveRocketExplosion(blastPos, this.enemies, eyePos);
             for (const h of blastRes.hits) {
@@ -1629,6 +1976,7 @@ class YueluBeaconGame {
             z: proj.pos.z + dir.z * wallHitDist
           };
           this.sceneManager.spawnSparks(hitPt, "#ffd591", 5, 0.85, true);
+          this.sound.playSpatialCue("ricochet", hitPt, 0.78);
           proj.life = 0;
           continue;
         }

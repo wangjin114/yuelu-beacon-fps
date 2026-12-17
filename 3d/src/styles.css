@@ -1058,3 +1058,50 @@ kbd {
   border-color: rgba(243, 184, 97, 0.72);
   color: #ffe8be;
 }
+
+/* =========================================================================
+   Ported Hollow Wake Tactical 3D Locator Canvas, Photo Mode Bar & F3 Stats
+   ========================================================================= */
+.tactical-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.perf-pill {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.95rem;
+  z-index: 5;
+  pointer-events: none;
+  padding: 0.22rem 0.6rem;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #dff7f0;
+  background: rgba(6, 14, 20, 0.82);
+  border: 1px solid rgba(124, 239, 210, 0.45);
+}
+
+.photo-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 1.15rem;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  padding: 0.42rem 1.05rem;
+  font-family: ui-monospace, Consolas, "Microsoft YaHei", monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: #eef6f4;
+  background: rgba(6, 14, 20, 0.86);
+  border: 1px solid rgba(243, 184, 97, 0.62);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}

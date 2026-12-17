@@ -21,6 +21,8 @@ import {
   type EnemyMeshHandle,
   type OrbMeshHandle
 } from "./enemy-meshes.ts";
+import { TacticalOpticsPipeline, type OpticsFrameState, type QualityPresetSpec } from "./optics.ts";
+import { TacticalAtmosphereSystem } from "./atmosphere.ts";
 
 interface SparkParticle {
   mesh: THREE.Mesh;
@@ -59,9 +61,12 @@ export class TacticalSceneManager {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
+  public readonly optics: TacticalOpticsPipeline;
+  public readonly atmosphere: TacticalAtmosphereSystem;
   private readonly mats: MaterialLibrary;
 
   private stageGroup: THREE.Group | null = null;
+  private currentTheme: StageConfig["theme"] = "mountain";
   private landmarks: StageLandmarkHandles | null = null;
   private deckMeshes = new Map<string, THREE.Group>();
   private enemyHandles = new Map<number, EnemyMeshHandle>();
@@ -98,13 +103,19 @@ export class TacticalSceneManager {
       powerPreference: "high-performance"
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.info.autoReset = false;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(HIP_FOV, 16 / 9, 0.08, 420);
+
+    this.optics = new TacticalOpticsPipeline(this.renderer);
+    this.atmosphere = new TacticalAtmosphereSystem(this.renderer);
+    this.scene.add(this.atmosphere.root);
 
     this.hemiLight = new THREE.HemisphereLight(0xbfd8ef, 0x2a2421, 0.72);
     this.scene.add(this.hemiLight);
@@ -208,9 +219,42 @@ export class TacticalSceneManager {
   }
 
   public resize(width: number, height: number): void {
-    this.renderer.setSize(width, height, false);
+    this.optics.applySize(this.renderer, width, height);
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
+  }
+
+  public beginFrame(): void {
+    this.renderer.info.reset();
+  }
+
+  public cycleQuality(): QualityPresetSpec {
+    return this.optics.cycleQuality(this.renderer);
+  }
+
+  public getQualityPreset(): QualityPresetSpec {
+    return this.optics.getPreset();
+  }
+
+  public getRenderTelemetry(): { drawCalls: number; triangles: number; qualityLabel: string } {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      qualityLabel: this.optics.getPreset().label
+    };
+  }
+
+  public triggerShockwave(origin: Vec3, colorHex = "#6eeeff", power = 1.0, duration = 0.62): void {
+    this.optics.triggerShockwave(origin, colorHex, power, duration);
+    this.atmosphere.triggerBlastWake(origin, power);
+  }
+
+  public spawnPlasmaBolt(
+    start: Vec3,
+    end: Vec3,
+    variant: "pulse" | "scatter" | "orb" = "pulse"
+  ): void {
+    this.atmosphere.spawnPlasmaInductionBolt(start, end, variant);
   }
 
   public loadStage(
@@ -222,6 +266,8 @@ export class TacticalSceneManager {
   ): void {
     this.clearStage();
     this.currentStageIndex = stage.index;
+    this.currentTheme = stage.theme;
+    this.atmosphere.configureStage(stage, 0);
     const root = new THREE.Group();
     this.stageGroup = root;
     this.scene.add(root);
@@ -755,9 +801,17 @@ export class TacticalSceneManager {
   }
 
   public spawnSparks(pos: Vec3, colorHex: string, count = 8, speedScale = 1, gravity = true): void {
+    this.atmosphere.emitGpuSparks(
+      pos,
+      colorHex,
+      Math.max(8, Math.round(count * 1.8)),
+      3.8 * speedScale,
+      0
+    );
     if (!this.stageGroup) return;
     const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    for (let i = 0; i < count; i++) {
+    const meshCount = Math.min(count, 6);
+    for (let i = 0; i < meshCount; i++) {
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.position.set(pos.x, pos.y, pos.z);
       const theta = Math.random() * Math.PI * 2;
@@ -786,7 +840,8 @@ export class TacticalSceneManager {
   public flashExplosion(pos: Vec3): void {
     this.blastLight.position.set(pos.x, pos.y + 0.6, pos.z);
     this.blastLight.intensity = 14;
-    this.spawnSparks(pos, "#ffb866", 28, 2.2, true);
+    this.triggerShockwave(pos, "#ffa35c", 1.18, 0.7);
+    this.spawnSparks(pos, "#ffb866", 30, 2.3, true);
   }
 
   public updateFrame(params: {
@@ -808,6 +863,10 @@ export class TacticalSceneManager {
     endingTime: number;
     timeSec: number;
     dt: number;
+    playerPos?: Vec3;
+    playerSpeed?: number;
+    instantFov?: boolean;
+    onArcStrike?: (pos: Vec3) => void;
   }): void {
     const {
       eyePos,
@@ -827,7 +886,11 @@ export class TacticalSceneManager {
       bossDone,
       endingTime,
       timeSec,
-      dt
+      dt,
+      playerPos = eyePos,
+      playerSpeed = 0,
+      instantFov = false,
+      onArcStrike
     } = params;
 
     // Camera pose, tactical roll tilt & SmoothDamp ADS FOV
@@ -837,10 +900,27 @@ export class TacticalSceneManager {
     if (Math.abs(cameraRoll) > 0.0001) {
       this.camera.rotateZ(cameraRoll);
     }
-    if (Math.abs(this.camera.fov - fov) > 0.03) {
+    if (instantFov) {
+      if (Math.abs(this.camera.fov - fov) > 0.01) {
+        this.camera.fov = fov;
+        this.camera.updateProjectionMatrix();
+      }
+    } else if (Math.abs(this.camera.fov - fov) > 0.03) {
       this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * 19));
       this.camera.updateProjectionMatrix();
     }
+
+    const preset = this.optics.getPreset();
+    this.atmosphere.update({
+      timeSec,
+      dt,
+      camera: this.camera,
+      playerPos,
+      playerSpeed,
+      moteScale: preset.moteScale,
+      enableArcFaults: preset.enableArcFaults,
+      onArcStrike
+    });
 
     // Live tactical PEQ-15 laser beam + pinpoint dot on world/bridge/enemy surface
     if (laserOrigin && laserTarget) {
@@ -1013,8 +1093,15 @@ export class TacticalSceneManager {
     });
   }
 
-  public render(): void {
-    this.renderer.render(this.scene, this.camera);
+  public render(opticsState?: Partial<OpticsFrameState>): void {
+    this.optics.renderWorld(this.renderer, this.scene, this.camera, {
+      timeSec: opticsState?.timeSec ?? 0,
+      dt: opticsState?.dt ?? 0.016,
+      theme: this.currentTheme,
+      damagePulse: opticsState?.damagePulse ?? 0,
+      shieldRatio: opticsState?.shieldRatio ?? 1,
+      shieldActive: opticsState?.shieldActive ?? false
+    });
   }
 
   private clearStage(): void {

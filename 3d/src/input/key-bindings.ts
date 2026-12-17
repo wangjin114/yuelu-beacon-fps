@@ -9,6 +9,7 @@ export type KeyAction =
   | "sprint"
   | "crouchToggle"
   | "crouchHold"
+  | "quickTurn"
   | "reload"
   | "slot1"
   | "slot2"
@@ -92,6 +93,13 @@ export const KEY_ACTION_SPECS: readonly KeyActionSpec[] = [
     label: "按住下蹲 / 滑铲",
     hint: "按住下蹲，冲刺中按下触发滑铲",
     defaultCode: "ControlLeft"
+  },
+  {
+    action: "quickTurn",
+    category: "movement",
+    label: "战术急转 180°",
+    hint: "高速回身 180° 应对背后突袭与激光锁敌",
+    defaultCode: "KeyX"
   },
   {
     action: "reload",
@@ -402,6 +410,7 @@ const DISCRETE_GAMEPLAY_ACTIONS: readonly KeyAction[] = [
   "jump",
   "sprint",
   "crouchToggle",
+  "quickTurn",
   "reload",
   "slot1",
   "slot2",

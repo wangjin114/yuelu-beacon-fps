@@ -31,6 +31,8 @@
         </div>
         <div class="actions">
           <button id="keymap-btn" type="button" aria-haspopup="dialog" aria-expanded="false">按键设置</button>
+          <button id="quality-btn" type="button">画质：高画质</button>
+          <button id="photo-btn" type="button" disabled>拍照 [B]</button>
           <button id="music-style-btn" type="button">配乐：爽爽的中南</button>
           <button id="music-upload-btn" type="button">自选音频</button>
           <button id="contrast-btn" type="button">高对比度</button>
@@ -44,6 +46,9 @@
         <div id="low-shield-fx" class="fx-layer"></div>
         <div id="shield-active-fx" class="fx-layer"></div>
         <div id="slow-active-fx" class="fx-layer"></div>
+        <canvas id="tactical-canvas" class="tactical-canvas"></canvas>
+        <div id="perf-pill" class="perf-pill" hidden></div>
+        <div id="photo-bar" class="photo-bar" hidden></div>
 
         <section id="hud" class="hud" hidden>
           <div class="hud-top">

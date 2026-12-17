@@ -1,4 +1,4 @@
-import type { GameMode } from "../types.ts";
+import type { GameMode, StageConfig, Vec3 } from "../types.ts";
 
 export type MusicStyle = "chip" | "tactical" | "custom";
 
@@ -16,8 +16,15 @@ export class TacticalSoundEngine {
 
   private ctx: AudioContext | null = null;
   private sfxBus: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private reverbWet: GainNode | null = null;
+  private convolver: ConvolverNode | null = null;
+  private sfxLimiter: DynamicsCompressorNode | null = null;
+  private sfxClipper: WaveShaperNode | null = null;
   private musicBus: DynamicsCompressorNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private listenerPos: Vec3 = { x: 0, y: 1.68, z: 0 };
+  private activeSpatialVoices = 0;
 
   private trackEl: HTMLAudioElement;
   private voiceEl: HTMLAudioElement;
@@ -64,9 +71,56 @@ export class TacticalSoundEngine {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!this.ctx && AudioCtx) {
       this.ctx = new AudioCtx();
+
+      // Master SFX compressor + tanh soft-clip WaveShaper guard (ported from Hollow Wake orpheus-sound.js)
+      this.sfxLimiter = this.ctx.createDynamicsCompressor();
+      this.sfxLimiter.threshold.value = -10.6;
+      this.sfxLimiter.knee.value = 9;
+      this.sfxLimiter.ratio.value = 5.8;
+      this.sfxLimiter.attack.value = 0.0028;
+      this.sfxLimiter.release.value = 0.195;
+
+      this.sfxClipper = this.ctx.createWaveShaper();
+      const curve = new Float32Array(2049);
+      for (let i = 0; i < curve.length; i++) {
+        const x = (i * 2) / (curve.length - 1) - 1;
+        curve[i] =
+          Math.abs(x) < 0.67
+            ? x
+            : Math.sign(x) * (0.67 + 0.29 * Math.tanh((Math.abs(x) - 0.67) / 0.29));
+      }
+      this.sfxClipper.curve = curve;
+      this.sfxClipper.oversample = "2x";
+
       this.sfxBus = this.ctx.createGain();
       this.sfxBus.gain.value = this.muted ? 0 : 0.92;
-      this.sfxBus.connect(this.ctx.destination);
+
+      const dryFilter = this.ctx.createBiquadFilter();
+      dryFilter.type = "highpass";
+      dryFilter.frequency.value = 26;
+      dryFilter.Q.value = 0.62;
+
+      this.sfxBus.connect(dryFilter);
+      dryFilter.connect(this.sfxLimiter);
+      this.sfxLimiter.connect(this.sfxClipper);
+      this.sfxClipper.connect(this.ctx.destination);
+
+      // Procedural stereo room / canyon impulse response convolver (zero external assets)
+      this.reverbSend = this.ctx.createGain();
+      this.reverbSend.gain.value = 0.34;
+      const sendHp = this.ctx.createBiquadFilter();
+      sendHp.type = "highpass";
+      sendHp.frequency.value = 135;
+      this.convolver = this.ctx.createConvolver();
+      this.convolver.normalize = false;
+      this.convolver.buffer = this.buildProceduralImpulse(this.ctx.sampleRate);
+      this.reverbWet = this.ctx.createGain();
+      this.reverbWet.gain.value = 0.24;
+      this.sfxBus.connect(this.reverbSend);
+      this.reverbSend.connect(sendHp);
+      sendHp.connect(this.convolver);
+      this.convolver.connect(this.reverbWet);
+      this.reverbWet.connect(this.sfxLimiter);
 
       this.musicBus = this.ctx.createDynamicsCompressor();
       this.musicBus.threshold.value = -17;
@@ -308,6 +362,254 @@ export class TacticalSoundEngine {
         this.playPitchSweep("sawtooth", 150, 38, 0.24, 0.26);
         this.playNoiseBurst(0.22, "lowpass", 920, 0.8, 0.24);
         break;
+      case "quickTurn":
+        this.playNoiseBurst(0.11, "bandpass", 920, 1.1, 0.16);
+        this.playPitchSweep("triangle", 240, 420, 0.09, 0.12);
+        break;
+      case "photoShutter":
+        this.playNoiseBurst(0.024, "highpass", 3200, 1.8, 0.18);
+        this.playPitchSweep("triangle", 1680, 920, 0.032, 0.12, 0.018);
+        break;
+      case "slide":
+        this.playNoiseBurst(0.24, "bandpass", 740, 0.95, 0.22);
+        this.playPitchSweep("triangle", 148, 62, 0.18, 0.18);
+        break;
+    }
+  }
+
+  private buildProceduralImpulse(sampleRate: number): AudioBuffer {
+    const duration = 0.88;
+    const length = Math.floor(sampleRate * duration);
+    const buffer = this.ctx!.createBuffer(2, length, sampleRate);
+    let seed = 0x51f29a;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let ch = 0; ch < 2; ch++) {
+      const dst = buffer.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / sampleRate;
+        const white = rand() * 2 - 1;
+        const earlyTap =
+          i === Math.floor((0.014 + ch * 0.004) * sampleRate) ||
+          i === Math.floor((0.031 - ch * 0.003) * sampleRate)
+            ? 0.45
+            : 0;
+        const decay = Math.exp(-t * 5.2) * (1 - Math.exp(-t * 140));
+        lp = lp * 0.62 + white * 0.38;
+        dst[i] = (lp * decay * 0.42 + earlyTap * white) * 0.55;
+      }
+    }
+    return buffer;
+  }
+
+  public setStageAcoustics(theme: StageConfig["theme"]): void {
+    if (!this.reverbWet || !this.ctx) return;
+    const wetGain =
+      theme === "factory" ? 0.34 : theme === "river" ? 0.26 : theme === "ridge" ? 0.21 : 0.18;
+    this.reverbWet.gain.setTargetAtTime(wetGain, this.ctx.currentTime, 0.15);
+  }
+
+  public updateListener(eyePos: Vec3, lookDir: Vec3): void {
+    this.listenerPos = { x: eyePos.x, y: eyePos.y, z: eyePos.z };
+    if (!this.ctx) return;
+    const listener = this.ctx.listener;
+    const now = this.ctx.currentTime;
+    if (listener.positionX) {
+      listener.positionX.setTargetAtTime(eyePos.x, now, 0.018);
+      listener.positionY.setTargetAtTime(eyePos.y, now, 0.018);
+      listener.positionZ.setTargetAtTime(eyePos.z, now, 0.018);
+      listener.forwardX.setTargetAtTime(lookDir.x, now, 0.018);
+      listener.forwardY.setTargetAtTime(lookDir.y, now, 0.018);
+      listener.forwardZ.setTargetAtTime(lookDir.z, now, 0.018);
+      listener.upX.value = 0;
+      listener.upY.value = 1;
+      listener.upZ.value = 0;
+    } else if (typeof listener.setPosition === "function") {
+      listener.setPosition(eyePos.x, eyePos.y, eyePos.z);
+      listener.setOrientation(lookDir.x, lookDir.y, lookDir.z, 0, 1, 0);
+    }
+  }
+
+  // Physicalized 3D Spatial Sound with HRTF panning, distance air-absorption lowpass & speed-of-sound delay
+  // Ported & adapted from Hollow Wake orpheus-sound.js
+  public playSpatialCue(
+    kind: "enemyFire" | "ricochet" | "explosion" | "arcFault" | "enemyDown",
+    worldPos: Vec3,
+    gainScale = 1.0
+  ): void {
+    this.init();
+    if (this.muted || !this.ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (this.activeSpatialVoices >= 26) return;
+
+    const dx = worldPos.x - this.listenerPos.x;
+    const dy = worldPos.y - this.listenerPos.y;
+    const dz = worldPos.z - this.listenerPos.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > 78) return;
+
+    const now = this.ctx.currentTime;
+    const gapKey = `sp-${kind}`;
+    const minGap = kind === "explosion" ? 0.06 : 0.032;
+    if (now - (this.cueLastPlayed.get(gapKey) ?? 0) < minGap) return;
+    this.cueLastPlayed.set(gapKey, now);
+
+    // Speed-of-sound propagation delay (343 m/s, capped at 120ms for responsive combat readability)
+    const startAt = now + Math.min(0.12, dist / 343);
+    const cutoff = Math.max(520, Math.min(15200, 15600 / (1 + Math.max(0, dist - 1.8) * 0.115)));
+
+    const airLp = this.ctx.createBiquadFilter();
+    airLp.type = "lowpass";
+    airLp.frequency.setValueAtTime(cutoff, startAt);
+    airLp.Q.value = 0.66;
+
+    const panner = this.ctx.createPanner();
+    panner.panningModel = kind === "arcFault" || kind === "ricochet" ? "HRTF" : "equalpower";
+    panner.distanceModel = "inverse";
+    panner.refDistance = kind === "explosion" ? 5.5 : 2.8;
+    panner.rolloffFactor = kind === "explosion" ? 0.52 : 0.74;
+    panner.maxDistance = 80;
+    if (panner.positionX) {
+      panner.positionX.setValueAtTime(worldPos.x, startAt);
+      panner.positionY.setValueAtTime(worldPos.y, startAt);
+      panner.positionZ.setValueAtTime(worldPos.z, startAt);
+    } else {
+      panner.setPosition(worldPos.x, worldPos.y, worldPos.z);
+    }
+
+    const outGain = this.ctx.createGain();
+    outGain.gain.setValueAtTime(Math.max(0.001, Math.min(1.6, gainScale)), startAt);
+    airLp.connect(panner);
+    panner.connect(outGain);
+    outGain.connect(this.sfxBus);
+
+    this.activeSpatialVoices++;
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      this.activeSpatialVoices = Math.max(0, this.activeSpatialVoices - 1);
+      try {
+        airLp.disconnect();
+        panner.disconnect();
+        outGain.disconnect();
+      } catch {
+        // Ignore already disconnected
+      }
+    };
+
+    if (kind === "arcFault") {
+      // High-voltage ionized snap + metallic transformer buzz
+      const nSrc = this.ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuffer;
+      nSrc.playbackRate.value = 1.05 + Math.random() * 0.25;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(3400, startAt);
+      bp.Q.value = 1.7;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.32, startAt);
+      ng.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.14);
+      nSrc.connect(bp).connect(ng).connect(airLp);
+      nSrc.onended = cleanup;
+      nSrc.start(startAt, Math.random() * 0.4);
+      nSrc.stop(startAt + 0.15);
+    } else if (kind === "ricochet") {
+      const osc = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      osc.type = "triangle";
+      const f0 = 2100 + Math.random() * 900;
+      osc.frequency.setValueAtTime(f0, startAt);
+      osc.frequency.exponentialRampToValueAtTime(620, startAt + 0.095);
+      og.gain.setValueAtTime(0.22, startAt);
+      og.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.1);
+      osc.connect(og).connect(airLp);
+      osc.onended = cleanup;
+      osc.start(startAt);
+      osc.stop(startAt + 0.11);
+    } else if (kind === "explosion") {
+      const osc = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(96, startAt);
+      osc.frequency.exponentialRampToValueAtTime(22, startAt + 0.56);
+      og.gain.setValueAtTime(0.56, startAt);
+      og.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.58);
+      osc.connect(og).connect(airLp);
+
+      const nSrc = this.ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuffer;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(520, startAt);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.48, startAt);
+      ng.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.62);
+      nSrc.connect(lp).connect(ng).connect(airLp);
+      nSrc.onended = cleanup;
+      osc.start(startAt);
+      osc.stop(startAt + 0.59);
+      nSrc.start(startAt);
+      nSrc.stop(startAt + 0.63);
+    } else if (kind === "enemyDown") {
+      const osc = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(165, startAt);
+      osc.frequency.exponentialRampToValueAtTime(38, startAt + 0.25);
+      og.gain.setValueAtTime(0.32, startAt);
+      og.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.26);
+      osc.connect(og).connect(airLp);
+      osc.onended = cleanup;
+      osc.start(startAt);
+      osc.stop(startAt + 0.27);
+    } else {
+      // enemyFire
+      const osc = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(340 + Math.random() * 45, startAt);
+      osc.frequency.exponentialRampToValueAtTime(112, startAt + 0.08);
+      og.gain.setValueAtTime(0.2, startAt);
+      og.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.085);
+      osc.connect(og).connect(airLp);
+      osc.onended = cleanup;
+      osc.start(startAt);
+      osc.stop(startAt + 0.09);
+    }
+  }
+
+  // Physicalized boot sole + plate + gear cloth rattle (ported from Hollow Wake orpheus-sound.js boot/sole)
+  public playFootstep(sprinting: boolean, metalDeck: boolean): void {
+    this.init();
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - (this.cueLastPlayed.get("footstep") ?? 0) < (sprinting ? 0.22 : 0.31)) return;
+    this.cueLastPlayed.set("footstep", now);
+
+    const vol = sprinting ? 0.16 : 0.105;
+    const pitchJitter = 0.92 + Math.random() * 0.16;
+    this.playPitchSweep("triangle", 148 * pitchJitter, 52 * pitchJitter, 0.095, vol);
+    this.playNoiseBurst(0.07, "bandpass", (metalDeck ? 690 : 480) * pitchJitter, 1.35, vol * 0.72, 0.006);
+    if (metalDeck) {
+      this.playPitchSweep("sine", 365 * pitchJitter, 310 * pitchJitter, 0.11, vol * 0.38, 0.012);
+    }
+    if (sprinting) {
+      // Tactical harness / cloth rustle
+      this.playNoiseBurst(0.055, "bandpass", 2350, 1.15, vol * 0.36, 0.022);
+    }
+  }
+
+  public playLandingThud(impactSpeed: number, metalDeck: boolean): void {
+    this.init();
+    if (this.muted || !this.ctx) return;
+    const intensity = Math.max(0.25, Math.min(1.0, impactSpeed / 11));
+    this.playPitchSweep("triangle", 168, 44, 0.15, 0.26 * intensity);
+    this.playNoiseBurst(0.11, "lowpass", metalDeck ? 960 : 620, 1.1, 0.22 * intensity, 0.005);
+    if (metalDeck) {
+      this.playPitchSweep("triangle", 390, 260, 0.14, 0.11 * intensity, 0.01);
     }
   }
 

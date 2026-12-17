@@ -95,6 +95,7 @@ export type GameMode =
   | "title"
   | "intro"
   | "playing"
+  | "photo"
   | "paused"
   | "lost"
   | "failed"
